@@ -1,0 +1,19 @@
+.PHONY: fmt test test-all test-floci test-unit validate
+
+fmt:
+	./scripts/terraform.sh fmt -check -recursive
+
+validate:
+	./scripts/terraform.sh init -backend=false -lockfile=readonly
+	./scripts/terraform.sh validate
+
+test: test-unit
+
+test-unit:
+	./scripts/test-unit.sh
+
+test-floci:
+	./scripts/test-floci.sh
+
+test-all: test-unit test-floci
+

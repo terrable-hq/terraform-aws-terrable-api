@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+terrable_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if [[ -n "${TERRABLE_CONTAINER_ENGINE:-}" ]]; then
+  terrable_engine="$TERRABLE_CONTAINER_ENGINE"
+elif command -v docker >/dev/null 2>&1; then
+  terrable_engine="docker"
+elif command -v podman >/dev/null 2>&1; then
+  terrable_engine="podman"
+else
+  echo "The Floci integration test requires Docker or Podman." >&2
+  exit 1
+fi
+
+terrable_engine_name="$(basename "$terrable_engine")"
+terrable_terraform_version="$(tr -d '[:space:]' < "$terrable_root/.terraform-version")"
+terrable_terraform_image="docker.io/hashicorp/terraform:${terrable_terraform_version}"
+terrable_floci_image="docker.io/floci/floci:1.5.34@sha256:b3b3a70a294b8ba8095385b8571ea1e4d44d494950d98de5e812cd9de02f506b"
+terrable_aws_cli_image="public.ecr.aws/aws-cli/aws-cli:2.36.14@sha256:72180b996fad939e764434d9a69a9512ed699a061cd5db198feeb2e9533fd750"
+terrable_run_id="$$"
+terrable_network="terrable-api-test-${terrable_run_id}"
+terrable_floci_container="terrable-floci-${terrable_run_id}"
+terrable_volume="$terrable_root:/workspace:ro"
+
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  terrable_temp_base="/private/tmp"
+else
+  terrable_temp_base="/tmp"
+fi
+
+terrable_state_dir="$(mktemp -d "$terrable_temp_base/terrable-floci.XXXXXX")"
+terrable_state_volume="$terrable_state_dir:/state"
+terrable_identity_args=()
+terrable_may_have_state=false
+
+if [[ -e /sys/fs/selinux/enforce ]]; then
+  terrable_volume="$terrable_root:/workspace:ro,Z"
+  terrable_state_volume="$terrable_state_dir:/state:Z"
+fi
+
+if [[ "$terrable_engine_name" == "podman" ]]; then
+  terrable_identity_args+=(--userns=keep-id)
+elif [[ "$terrable_engine_name" == "docker" && "$(uname -s)" == "Linux" ]]; then
+  terrable_identity_args+=(--user "$(id -u):$(id -g)")
+fi
+
+run_terraform() {
+  "$terrable_engine" run --rm \
+    --network "$terrable_network" \
+    "${terrable_identity_args[@]}" \
+    --env CHECKPOINT_DISABLE=1 \
+    --env TF_DATA_DIR=/state/terraform-data \
+    --volume "$terrable_volume" \
+    --volume "$terrable_state_volume" \
+    --workdir /workspace/tests/integration/floci/api_gateway \
+    "$terrable_terraform_image" \
+    "$@"
+}
+
+cleanup() {
+  if [[ "$terrable_may_have_state" == "true" ]]; then
+    run_terraform destroy \
+      -auto-approve \
+      -input=false \
+      -no-color >/dev/null 2>&1 || true
+  fi
+
+  "$terrable_engine" rm --force "$terrable_floci_container" >/dev/null 2>&1 || true
+  "$terrable_engine" network rm "$terrable_network" >/dev/null 2>&1 || true
+
+  if [[ "$terrable_state_dir" == /tmp/terrable-floci.* || "$terrable_state_dir" == /private/tmp/terrable-floci.* ]]; then
+    rm -r -- "$terrable_state_dir"
+  fi
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+"$terrable_engine" network create "$terrable_network" >/dev/null
+
+"$terrable_engine" run --detach \
+  --name "$terrable_floci_container" \
+  --network "$terrable_network" \
+  --network-alias floci \
+  --env FLOCI_HOSTNAME=floci \
+  "$terrable_floci_image" >/dev/null
+
+if ! "$terrable_engine" run --rm \
+  --network "$terrable_network" \
+  --entrypoint /bin/sh \
+  "$terrable_terraform_image" \
+  -c 'for attempt in $(seq 1 30); do response=$(wget -q -O - http://floci:4566/_floci/init 2>/dev/null || true); echo "$response" | grep -q '"'"'"ready"'"'":true' && exit 0; sleep 1; done; exit 1'; then
+  echo "Floci did not become ready." >&2
+  "$terrable_engine" logs "$terrable_floci_container" >&2
+  exit 1
+fi
+
+run_terraform init -input=false -lockfile=readonly
+
+terrable_may_have_state=true
+
+if ! run_terraform apply \
+  -auto-approve \
+  -input=false \
+  -no-color; then
+  "$terrable_engine" logs "$terrable_floci_container" >&2
+  exit 1
+fi
+
+terrable_api_id="$(run_terraform output -no-color -raw api_id)"
+terrable_api_endpoint="$(run_terraform output -no-color -raw api_endpoint)"
+
+terrable_api_description="$(
+  "$terrable_engine" run --rm \
+    --network "$terrable_network" \
+    --env AWS_ACCESS_KEY_ID=test \
+    --env AWS_SECRET_ACCESS_KEY=test \
+    --env AWS_DEFAULT_REGION=us-east-1 \
+    --env AWS_EC2_METADATA_DISABLED=true \
+    --env AWS_PAGER= \
+    "$terrable_aws_cli_image" \
+    apigatewayv2 get-api \
+    --api-id "$terrable_api_id" \
+    --endpoint-url http://floci:4566 \
+    --query '[ApiId,Name,ProtocolType,ApiEndpoint]' \
+    --output text
+)"
+
+read -r terrable_observed_id terrable_observed_name terrable_observed_protocol terrable_observed_endpoint <<< "$terrable_api_description"
+
+if [[ "$terrable_observed_id" != "$terrable_api_id" ]]; then
+  echo "AWS CLI returned API ID '$terrable_observed_id'; expected '$terrable_api_id'." >&2
+  exit 1
+fi
+
+if [[ "$terrable_observed_name" != "terrable-floci-test" ]]; then
+  echo "AWS CLI returned API name '$terrable_observed_name'; expected 'terrable-floci-test'." >&2
+  exit 1
+fi
+
+if [[ "$terrable_observed_protocol" != "HTTP" ]]; then
+  echo "AWS CLI returned protocol '$terrable_observed_protocol'; expected 'HTTP'." >&2
+  exit 1
+fi
+
+if [[ "$terrable_observed_endpoint" != "$terrable_api_endpoint" ]]; then
+  echo "AWS CLI returned endpoint '$terrable_observed_endpoint'; expected '$terrable_api_endpoint'." >&2
+  exit 1
+fi
+
+if ! run_terraform plan \
+  -detailed-exitcode \
+  -input=false \
+  -no-color; then
+  echo "Terraform reported an error or drift after the independent AWS CLI check." >&2
+  exit 1
+fi
+
+run_terraform destroy \
+  -auto-approve \
+  -input=false \
+  -no-color
+
+terrable_may_have_state=false
+
+echo "Verified API Gateway '$terrable_observed_name' ($terrable_observed_id) through an independent AWS CLI container."

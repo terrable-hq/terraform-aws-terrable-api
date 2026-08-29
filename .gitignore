@@ -1,0 +1,8 @@
+.DS_Store
+.terraform/
+.terraform.d/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+terraform.tfplan
