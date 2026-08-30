@@ -24,3 +24,18 @@ provider "registry.terraform.io/hashicorp/aws" {
     "zh:fc4b554ae98e40e3ab6878ec9501ba2b05213d30668ee357d48b207993ffbe03",
   ]
 }
+
+provider "registry.terraform.io/terrable-hq/packager" {
+  version     = "0.2.0"
+  constraints = "0.2.0"
+  hashes = [
+    "h1:A0MiX1uup0GSJDCUd0IkDbg/QUawieDut1Gm5oFTkwY=",
+    "zh:0122a309170bd129485c619ce9c2281bdbc74c2343280deadaa69031a3192ab1",
+    "zh:3b3a857076efaaf7b8830d46b1c3787fb9905e66201db51fba73d73eb1bc5ed1",
+    "zh:5a44158944b8bdcaf581b188448dce85ee8c46f8c5a6d5e8de87de56126ef181",
+    "zh:66fa7c07ae376e0783af18f5607d2614a79e7a9081d4b3466fa53fb19b15785d",
+    "zh:6c9bb6a6a45b3dc95c6f0bad9431fa5f4cb61c6f7b1c854e18795fdac0683d66",
+    "zh:77536653cf060758a081e79419b81ad58092ecdfcc11935fda918c82a3353e90",
+    "zh:f809ab383cca0a5f83072981c64208cbd7fa67e986a86ee02dd2c82333221e32",
+  ]
+}

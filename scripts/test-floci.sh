@@ -25,6 +25,17 @@ terrable_network="terrable-api-test-${terrable_run_id}"
 terrable_floci_container="terrable-floci-${terrable_run_id}"
 terrable_volume="$terrable_root:/workspace:ro"
 
+# Floci launches the real Lambda runtime through the local engine's Docker API.
+# For remote Podman this path belongs to the VM, not the macOS host.
+if [[ -n "${TERRABLE_DOCKER_SOCKET:-}" ]]; then
+  terrable_docker_socket="$TERRABLE_DOCKER_SOCKET"
+elif [[ "$terrable_engine_name" == "podman" ]]; then
+  terrable_docker_socket="$("$terrable_engine" info --format '{{.Host.RemoteSocket.Path}}')"
+  terrable_docker_socket="${terrable_docker_socket#unix://}"
+else
+  terrable_docker_socket="/var/run/docker.sock"
+fi
+
 if [[ "$(uname -s)" == "Darwin" ]]; then
   terrable_temp_base="/private/tmp"
 else
@@ -34,7 +45,11 @@ fi
 terrable_state_dir="$(mktemp -d "$terrable_temp_base/terrable-floci.XXXXXX")"
 terrable_state_volume="$terrable_state_dir:/state"
 terrable_identity_args=()
+terrable_floci_security_args=()
 terrable_may_have_state=false
+
+mkdir "$terrable_state_dir/src"
+cp "$terrable_root/tests/integration/floci/api_gateway/src/"*.ts "$terrable_state_dir/src/"
 
 if [[ -e /sys/fs/selinux/enforce ]]; then
   terrable_volume="$terrable_root:/workspace:ro,Z"
@@ -47,12 +62,22 @@ elif [[ "$terrable_engine_name" == "docker" && "$(uname -s)" == "Linux" ]]; then
   terrable_identity_args+=(--user "$(id -u):$(id -g)")
 fi
 
+if [[ "$terrable_engine_name" == "podman" || -e /sys/fs/selinux/enforce ]]; then
+  # A mounted engine socket also needs permission to connect to the host service.
+  # Limit the SELinux exemption to this trusted, socket-owning emulator container.
+  terrable_floci_security_args+=(--security-opt label=disable)
+fi
+
 run_terraform() {
+  # Floci 1.5.34 mutates a shared REST resource method map without synchronization;
+  # parallel PutMethod calls can lose methods. Serialize only this emulator fixture.
   "$terrable_engine" run --rm \
     --network "$terrable_network" \
-    "${terrable_identity_args[@]}" \
+    ${terrable_identity_args[@]+"${terrable_identity_args[@]}"} \
     --env CHECKPOINT_DISABLE=1 \
     --env TF_DATA_DIR=/state/terraform-data \
+    --env TF_CLI_ARGS_apply=-parallelism=1 \
+    --env TF_CLI_ARGS_destroy=-parallelism=1 \
     --volume "$terrable_volume" \
     --volume "$terrable_state_volume" \
     --workdir /workspace/tests/integration/floci/api_gateway \
@@ -60,7 +85,33 @@ run_terraform() {
     "$@"
 }
 
+run_aws() {
+  "$terrable_engine" run --rm \
+    --network "$terrable_network" \
+    --env AWS_ACCESS_KEY_ID=test \
+    --env AWS_SECRET_ACCESS_KEY=test \
+    --env AWS_DEFAULT_REGION=us-east-1 \
+    --env AWS_EC2_METADATA_DISABLED=true \
+    --env AWS_PAGER= \
+    "$terrable_aws_cli_image" \
+    --endpoint-url http://floci:4566 "$@"
+}
+
+run_bruno() {
+  local expected_prefix="$1"
+  TERRABLE_CONTAINER_ENGINE="$terrable_engine" \
+  TERRABLE_BRUNO_NETWORK="$terrable_network" \
+  TERRABLE_BRUNO_REPORT_DIR="${TERRABLE_BRUNO_REPORT_DIR:-$terrable_root/.terrable/test-results/floci}/$expected_prefix" \
+    bash "$terrable_root/scripts/bruno.sh" \
+      "http://floci:4566/restapis/$terrable_v1_api_id/default/_user_request_/" \
+      "$expected_prefix"
+}
+
 cleanup() {
+  local exit_code=$? child_name
+  if [[ "$exit_code" != 0 ]]; then
+    "$terrable_engine" logs "$terrable_floci_container" >&2 || true
+  fi
   if [[ "$terrable_may_have_state" == "true" ]]; then
     run_terraform destroy \
       -auto-approve \
@@ -68,12 +119,19 @@ cleanup() {
       -no-color >/dev/null 2>&1 || true
   fi
 
-  "$terrable_engine" rm --force "$terrable_floci_container" >/dev/null 2>&1 || true
+  "$terrable_engine" rm --force --volumes "$terrable_floci_container" >/dev/null 2>&1 || true
+  # Reap only this run's Lambda containers, including any left by a failed apply.
+  while IFS= read -r child_name; do
+    if [[ "$child_name" == "floci-${terrable_network}-"* ]]; then
+      "$terrable_engine" rm --force --volumes "$child_name" >/dev/null 2>&1 || true
+    fi
+  done < <("$terrable_engine" ps --all --format '{{.Names}}')
   "$terrable_engine" network rm "$terrable_network" >/dev/null 2>&1 || true
 
   if [[ "$terrable_state_dir" == /tmp/terrable-floci.* || "$terrable_state_dir" == /private/tmp/terrable-floci.* ]]; then
     rm -r -- "$terrable_state_dir"
   fi
+  exit "$exit_code"
 }
 
 trap cleanup EXIT
@@ -82,11 +140,18 @@ trap 'exit 143' TERM
 
 "$terrable_engine" network create "$terrable_network" >/dev/null
 
+# The guarded array expansions support empty arrays under macOS Bash 3.2 + nounset.
 "$terrable_engine" run --detach \
+  --user 0:0 \
+  ${terrable_floci_security_args[@]+"${terrable_floci_security_args[@]}"} \
   --name "$terrable_floci_container" \
   --network "$terrable_network" \
   --network-alias floci \
   --env FLOCI_HOSTNAME=floci \
+  --env FLOCI_DOCKER_RESOURCE_NAMESPACE="$terrable_network" \
+  --env FLOCI_SERVICES_LAMBDA_DOCKER_NETWORK="$terrable_network" \
+  --env FLOCI_SERVICES_LAMBDA_DOCKER_HOST_OVERRIDE=floci \
+  --volume "$terrable_docker_socket:/var/run/docker.sock" \
   "$terrable_floci_image" >/dev/null
 
 if ! "$terrable_engine" run --rm \
@@ -113,6 +178,7 @@ fi
 
 terrable_api_id="$(run_terraform output -no-color -raw api_id)"
 terrable_api_endpoint="$(run_terraform output -no-color -raw api_endpoint)"
+terrable_v1_api_id="$(run_terraform output -no-color -raw v1_api_id)"
 
 terrable_api_description="$(
   "$terrable_engine" run --rm \
@@ -152,6 +218,94 @@ if [[ "$terrable_observed_endpoint" != "$terrable_api_endpoint" ]]; then
   exit 1
 fi
 
+terrable_v1_api_description="$(
+  "$terrable_engine" run --rm \
+    --network "$terrable_network" \
+    --env AWS_ACCESS_KEY_ID=test \
+    --env AWS_SECRET_ACCESS_KEY=test \
+    --env AWS_DEFAULT_REGION=us-east-1 \
+    --env AWS_EC2_METADATA_DISABLED=true \
+    --env AWS_PAGER= \
+    "$terrable_aws_cli_image" \
+    apigateway get-rest-api \
+    --rest-api-id "$terrable_v1_api_id" \
+    --endpoint-url http://floci:4566 \
+    --query '[id,name]' \
+    --output text
+)"
+
+read -r terrable_v1_observed_id terrable_v1_observed_name <<< "$terrable_v1_api_description"
+
+if [[ "$terrable_v1_observed_id" != "$terrable_v1_api_id" ]]; then
+  echo "AWS CLI returned V1 REST API ID '$terrable_v1_observed_id'; expected '$terrable_v1_api_id'." >&2
+  exit 1
+fi
+
+if [[ "$terrable_v1_observed_name" != "terrable-floci-v1-test" ]]; then
+  echo "AWS CLI returned V1 REST API name '$terrable_v1_observed_name'; expected 'terrable-floci-v1-test'." >&2
+  exit 1
+fi
+
+terrable_v1_root_resource_id="$(
+  "$terrable_engine" run --rm \
+    --network "$terrable_network" \
+    --env AWS_ACCESS_KEY_ID=test \
+    --env AWS_SECRET_ACCESS_KEY=test \
+    --env AWS_DEFAULT_REGION=us-east-1 \
+    --env AWS_EC2_METADATA_DISABLED=true \
+    --env AWS_PAGER= \
+    "$terrable_aws_cli_image" \
+    apigateway get-resources \
+    --rest-api-id "$terrable_v1_api_id" \
+    --endpoint-url http://floci:4566 \
+    --query 'items[?path==`/`].id | [0]' \
+    --output text
+)"
+
+if [[ -z "$terrable_v1_root_resource_id" || "$terrable_v1_root_resource_id" == "None" ]]; then
+  echo "AWS CLI did not return the V1 REST API root resource." >&2
+  exit 1
+fi
+
+for terrable_v1_method in GET POST PUT; do
+  terrable_v1_method_description="$(
+    "$terrable_engine" run --rm \
+      --network "$terrable_network" \
+      --env AWS_ACCESS_KEY_ID=test \
+      --env AWS_SECRET_ACCESS_KEY=test \
+      --env AWS_DEFAULT_REGION=us-east-1 \
+      --env AWS_EC2_METADATA_DISABLED=true \
+      --env AWS_PAGER= \
+      "$terrable_aws_cli_image" \
+      apigateway get-method \
+      --rest-api-id "$terrable_v1_api_id" \
+      --resource-id "$terrable_v1_root_resource_id" \
+      --http-method "$terrable_v1_method" \
+      --endpoint-url http://floci:4566 \
+      --query '[httpMethod,authorizationType]' \
+      --output text
+  )"
+
+  read -r terrable_v1_observed_method terrable_v1_observed_authorization <<< "$terrable_v1_method_description"
+
+  if [[ "$terrable_v1_observed_method" != "$terrable_v1_method" || "$terrable_v1_observed_authorization" != "NONE" ]]; then
+    echo "AWS CLI returned V1 method '$terrable_v1_observed_method' with authorization '$terrable_v1_observed_authorization'; expected '$terrable_v1_method' with NONE." >&2
+    exit 1
+  fi
+done
+
+terrable_function_name="terrable-floci-v1-test-TestHandler"
+terrable_lambda_config="$(run_aws lambda get-function-configuration \
+  --function-name "$terrable_function_name" \
+  --query '[Runtime,Handler,CodeSha256]' --output text)"
+read -r terrable_runtime terrable_handler terrable_original_hash <<< "$terrable_lambda_config"
+if [[ "$terrable_runtime" != "nodejs22.x" || "$terrable_handler" != "index.handler" || -z "$terrable_original_hash" ]]; then
+  echo "Unexpected Lambda configuration: $terrable_lambda_config" >&2
+  exit 1
+fi
+
+run_bruno bundled
+
 if ! run_terraform plan \
   -detailed-exitcode \
   -input=false \
@@ -160,6 +314,18 @@ if ! run_terraform plan \
   exit 1
 fi
 
+# Changing an imported TypeScript file must update the uploaded ZIP and live response.
+cp "$terrable_root/tests/integration/floci/api_gateway/updated-message.ts" "$terrable_state_dir/src/message.ts"
+run_terraform apply -auto-approve -input=false -no-color
+terrable_updated_hash="$(run_aws lambda get-function-configuration \
+  --function-name "$terrable_function_name" --query CodeSha256 --output text)"
+if [[ "$terrable_updated_hash" == "$terrable_original_hash" || -z "$terrable_updated_hash" ]]; then
+  echo "Changing an imported TypeScript file did not update Lambda's code hash." >&2
+  exit 1
+fi
+run_bruno updated
+run_terraform plan -detailed-exitcode -input=false -no-color
+
 run_terraform destroy \
   -auto-approve \
   -input=false \
@@ -167,4 +333,4 @@ run_terraform destroy \
 
 terrable_may_have_state=false
 
-echo "Verified API Gateway '$terrable_observed_name' ($terrable_observed_id) through an independent AWS CLI container."
+echo "Verified V2 and V1 APIs through AWS CLI, stored Bruno GET/POST/PUT assertions, imported-source updates, no-drift plans, and destroy."

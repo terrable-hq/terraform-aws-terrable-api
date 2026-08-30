@@ -1,0 +1,6 @@
+name: Test
+variables:
+  - name: base_url
+    value: ""
+  - name: expected_prefix
+    value: bundled

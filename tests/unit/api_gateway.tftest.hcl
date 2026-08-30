@@ -8,6 +8,8 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "packager" {}
+
 run "plans_an_http_api_gateway" {
   command = plan
 
@@ -16,12 +18,12 @@ run "plans_an_http_api_gateway" {
   }
 
   assert {
-    condition     = aws_apigatewayv2_api.this.name == "terrable-methodology-test"
+    condition     = aws_apigatewayv2_api.this[0].name == "terrable-methodology-test"
     error_message = "The API Gateway name must come from api_name."
   }
 
   assert {
-    condition     = aws_apigatewayv2_api.this.protocol_type == "HTTP"
+    condition     = aws_apigatewayv2_api.this[0].protocol_type == "HTTP"
     error_message = "The first Terrable API must use API Gateway HTTP APIs."
   }
 }
