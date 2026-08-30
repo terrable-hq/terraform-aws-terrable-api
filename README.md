@@ -137,13 +137,16 @@ The Floci test mounts the engine's Docker-compatible socket so it can launch rea
 # Fast Terraform contract tests with mocked AWS and Packager providers
 make test
 
+# Verify signed provider checksums for Linux AMD64 and ARM64 containers
+make test-locks
+
 # Check the real Bruno runner and stored assertions against a controlled HTTP peer
 make test-bruno
 
 # Deploy to Floci, inspect resources, run the Bruno collection, and tear it down
 make test-floci
 
-# Run all three suites (also used by CI)
+# Check provider locks and run all three suites (also used by CI)
 make test-all
 ```
 
@@ -152,6 +155,20 @@ Set the container engine explicitly when both are installed:
 ```shell
 TERRABLE_CONTAINER_ENGINE=podman make test-all
 ```
+
+### Provider lock files
+
+Both the root and Floci fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
+
+After changing provider versions, regenerate the platform checksums and synchronise the fixture:
+
+```shell
+./scripts/terraform.sh providers lock -platform=linux_amd64 -platform=linux_arm64
+cp .terraform.lock.hcl tests/integration/floci/api_gateway/.terraform.lock.hcl
+make test-locks
+```
+
+`scripts/test-provider-locks.sh` checks lockfile equality, then uses Terraform's [signed registry package verification](https://developer.hashicorp.com/terraform/cli/commands/providers/lock) in a disposable container to ensure neither architecture needs additional checksums. It downloads both architectures' packages without executing foreign binaries or modifying the checkout. `make test-all` runs this check before the suites.
 
 ### Bruno requests
 

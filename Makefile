@@ -1,4 +1,4 @@
-.PHONY: fmt test test-all test-bruno test-floci test-unit validate
+.PHONY: fmt test test-all test-bruno test-floci test-locks test-unit validate
 
 fmt:
 	./scripts/terraform.sh fmt -check -recursive
@@ -18,4 +18,7 @@ test-floci:
 test-bruno:
 	bash ./scripts/test-bruno.sh
 
-test-all: test-unit test-bruno test-floci
+test-locks:
+	bash ./scripts/test-provider-locks.sh
+
+test-all: test-locks test-unit test-bruno test-floci
