@@ -18,7 +18,10 @@ fi
 terrable_engine_name="$(basename "$terrable_engine")"
 terrable_terraform_version="$(tr -d '[:space:]' < "$terrable_root/.terraform-version")"
 terrable_terraform_image="docker.io/hashicorp/terraform:${terrable_terraform_version}"
-terrable_floci_image="docker.io/floci/floci:1.5.34@sha256:b3b3a70a294b8ba8095385b8571ea1e4d44d494950d98de5e812cd9de02f506b"
+terrable_floci_image="${TERRABLE_FLOCI_IMAGE:-localhost/terrable-floci:1.7.0-readback}"
+if [[ -z "${TERRABLE_FLOCI_IMAGE:-}" ]]; then
+  "$terrable_engine" build --tag "$terrable_floci_image" "$terrable_root/tests/integration/floci/emulator"
+fi
 terrable_aws_cli_image="public.ecr.aws/aws-cli/aws-cli:2.36.14@sha256:72180b996fad939e764434d9a69a9512ed699a061cd5db198feeb2e9533fd750"
 terrable_run_id="$$"
 terrable_network="terrable-api-test-${terrable_run_id}"
@@ -69,7 +72,7 @@ if [[ "$terrable_engine_name" == "podman" || -e /sys/fs/selinux/enforce ]]; then
 fi
 
 run_terraform() {
-  # Floci 1.5.34 mutates a shared REST resource method map without synchronization;
+  # Floci mutates a shared REST resource method map without synchronization;
   # parallel PutMethod calls can lose methods. Serialize only this emulator fixture.
   "$terrable_engine" run --rm \
     --network "$terrable_network" \
@@ -163,6 +166,8 @@ if ! "$terrable_engine" run --rm \
   "$terrable_engine" logs "$terrable_floci_container" >&2
   exit 1
 fi
+
+source "$terrable_root/tests/integration/floci/check-readback.sh"
 
 run_terraform init -input=false -lockfile=readonly
 

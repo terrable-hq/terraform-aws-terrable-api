@@ -1,0 +1,71 @@
+--- a/src/main/java/io/github/hectorvent/floci/services/apigateway/model/Integration.java
++++ b/src/main/java/io/github/hectorvent/floci/services/apigateway/model/Integration.java
+@@ -14,6 +14,7 @@
+     private String type;          // MOCK, HTTP, AWS, HTTP_PROXY, AWS_PROXY
+     private String uri;
+     private String httpMethod;
++    private int timeoutInMillis = 29000;
+     private String passthroughBehavior = "WHEN_NO_MATCH"; // WHEN_NO_MATCH, WHEN_NO_TEMPLATES, NEVER
+     private Map<String, String> requestParameters = new HashMap<>(); // integration.request.* → method.request.*
+     private Map<String, String> requestTemplates = new HashMap<>();
+@@ -47,6 +48,14 @@
+         return passthroughBehavior;
+     }
+ 
++    public int getTimeoutInMillis() {
++        return timeoutInMillis;
++    }
++
++    public void setTimeoutInMillis(int timeoutInMillis) {
++        this.timeoutInMillis = timeoutInMillis;
++    }
++
+     public void setPassthroughBehavior(String passthroughBehavior) {
+         this.passthroughBehavior = passthroughBehavior != null ? passthroughBehavior : "WHEN_NO_MATCH";
+     }
+--- a/src/main/java/io/github/hectorvent/floci/services/apigateway/ApiGatewayService.java
++++ b/src/main/java/io/github/hectorvent/floci/services/apigateway/ApiGatewayService.java
+@@ -395,6 +395,10 @@
+         integration.setHttpMethod((String) request.get("httpMethod"));
+         integration.setUri((String) request.get("uri"));
+ 
++        if (request.get("timeoutInMillis") instanceof Number timeout) {
++            integration.setTimeoutInMillis(timeout.intValue());
++        }
++
+         if (request.get("passthroughBehavior") != null) {
+             integration.setPassthroughBehavior((String) request.get("passthroughBehavior"));
+         }
+@@ -1141,6 +1145,7 @@
+                     case "/type" -> integration.setType(value);
+                     case "/httpMethod" -> integration.setHttpMethod(value);
+                     case "/uri" -> integration.setUri(value);
++                    case "/timeoutInMillis" -> integration.setTimeoutInMillis(Integer.parseInt(value));
+                 }
+             }
+         }
+--- a/src/main/java/io/github/hectorvent/floci/services/apigateway/ApiGatewayController.java
++++ b/src/main/java/io/github/hectorvent/floci/services/apigateway/ApiGatewayController.java
+@@ -1620,6 +1620,7 @@
+         node.put("httpMethod", i.getHttpMethod());
+         node.put("uri", i.getUri());
+         node.put("passthroughBehavior", i.getPassthroughBehavior());
++        node.put("timeoutInMillis", i.getTimeoutInMillis());
+         return node;
+     }
+ 
+--- a/src/main/java/io/github/hectorvent/floci/services/lambda/LambdaController.java
++++ b/src/main/java/io/github/hectorvent/floci/services/lambda/LambdaController.java
+@@ -644,10 +644,9 @@
+                     .put("LocalMountPath", fileSystem.getLocalMountPath()));
+         }
+ 
+-        // Environment — always present (SDK expects it even when empty)
+-        ObjectNode envNode = node.putObject("Environment");
++        // AWS omits Environment when no variables are configured.
+         if (fn.getEnvironment() != null && !fn.getEnvironment().isEmpty()) {
+-            ObjectNode vars = envNode.putObject("Variables");
++            ObjectNode vars = node.putObject("Environment").putObject("Variables");
+             fn.getEnvironment().forEach(vars::put);
+         }
+ 

@@ -63,10 +63,19 @@ resource "aws_api_gateway_deployment" "this" {
   rest_api_id = aws_api_gateway_rest_api.this[0].id
   # REST deployments are snapshots: route edits must produce a fresh deployment,
   # including reassigning a method to a different handler without changing its ID.
+  # Hash only configured fields; computed metadata can settle during refresh and
+  # must not cause a replacement immediately after a successful deployment.
   triggers = {
     redeployment = sha1(jsonencode({
-      methods      = aws_api_gateway_method.routes
-      integrations = aws_api_gateway_integration.routes
+      for key, integration in aws_api_gateway_integration.routes : key => {
+        rest_api_id             = integration.rest_api_id
+        resource_id             = integration.resource_id
+        http_method             = integration.http_method
+        authorization           = aws_api_gateway_method.routes[key].authorization
+        integration_http_method = integration.integration_http_method
+        type                    = integration.type
+        uri                     = integration.uri
+      }
     }))
   }
 

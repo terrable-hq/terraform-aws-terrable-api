@@ -87,11 +87,20 @@ done
 
 run_collection updated http://echo:8080/updated updated
 for terrable_fault in wrong-body wrong-status; do
-  if run_collection "$terrable_fault" "http://echo:8080/$terrable_fault" bundled; then
+  # A failed Bruno run is the expected outcome here. Keep its verbose FAIL table
+  # for diagnostics only, so successful runner tests do not look like CI failures.
+  terrable_fault_log="$terrable_test_dir/$terrable_fault.log"
+  if run_collection "$terrable_fault" "http://echo:8080/$terrable_fault" bundled >"$terrable_fault_log" 2>&1; then
+    cat "$terrable_fault_log" >&2
     echo "Bruno accepted $terrable_fault; its assertions must fail the suite." >&2
     exit 1
   fi
-  test -s "$terrable_test_dir/$terrable_fault/results.xml"
+  if [[ ! -s "$terrable_test_dir/$terrable_fault/results.xml" ]]; then
+    cat "$terrable_fault_log" >&2
+    echo "Bruno failed without producing the expected $terrable_fault report." >&2
+    exit 1
+  fi
+  echo "PASS: Bruno correctly rejected $terrable_fault."
 done
 
 echo "PASS: stored Bruno requests, endpoint/prefix overrides, JUnit reports, and rejection of wrong bodies/statuses."

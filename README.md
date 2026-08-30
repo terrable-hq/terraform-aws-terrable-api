@@ -127,7 +127,7 @@ The V2 API still has no routes. Selecting V1 replaces the V2 API rather than upg
 - GNU Make.
 - Docker or Podman with a running container engine.
 
-Terraform, Floci, the AWS CLI and Bruno run in pinned container images; provider versions are recorded in the dependency lock files. A host Terraform, AWS CLI, Bruno, Node.js or Rolldown installation is not required.
+Terraform, the AWS CLI and Bruno run in pinned container images; provider versions are recorded in the dependency lock files. Floci is built locally from pinned source and images with a small test-only compatibility patch. The first build downloads Maven dependencies; later runs reuse cached layers. A host Terraform, AWS CLI, Bruno, Node.js, Rolldown, Java or Maven installation is not required.
 
 The Floci test mounts the engine's Docker-compatible socket so it can launch real Lambda runtime containers, including pulling AWS's Node.js 22 runtime image. This gives Floci control of that engine: use a trusted local development engine, not a production daemon. Podman's socket is detected automatically; use `TERRABLE_DOCKER_SOCKET=/path/to/socket` for a nonstandard Docker socket (the path is on the engine host/VM). On Podman/SELinux hosts the emulator container alone disables SELinux labeling to connect to the socket. No host ports or real AWS credentials are used.
 
@@ -186,13 +186,13 @@ The endpoint must be reachable **from the container**; `localhost` refers to tha
 
 JUnit results go to `.terrable/test-results/bruno/results.xml` for standalone runs, or `.terrable/test-results/floci/{bundled,updated}/results.xml` in the Floci flow. Override `TERRABLE_BRUNO_REPORT_DIR` to choose another output directory. CI preserves reports even when a later drift check fails. The runner returns a nonzero exit code on failed requests or assertions.
 
-`make test-bruno` exercises the actual CLI against a small containerized HTTP fixture, including endpoint/prefix overrides and deliberately wrong bodies/statuses. The two negative cases print Bruno failures; the script succeeds only if they are rejected. This checks the runner, not AWS behavior: `make test-floci` remains the deployed-API acceptance test.
+`make test-bruno` exercises the actual CLI against a small containerized HTTP fixture, including endpoint/prefix overrides and deliberately wrong bodies/statuses. Expected rejections print explicit `PASS` messages; detailed Bruno output is shown if a negative case unexpectedly succeeds or fails without its report. This checks the runner, not AWS behavior: `make test-floci` remains the deployed-API acceptance test.
 
 ### Floci lifecycle
 
 The Floci integration test is intentionally disposable. Each run:
 
-1. Starts a fresh, in-memory Floci container on an isolated network.
+1. Builds the pinned test emulator, starts it on an isolated network, and verifies integration-timeout and Lambda-environment read-back through AWS CLI probes.
 2. Applies the module through an ordinary consumer fixture.
 3. Calls API Gateway V2 and V1 from a separate pinned AWS CLI container.
 4. Verifies API identities, V1 root methods and Lambda configuration, then runs the stored Bruno GET/POST/PUT requests and assertions from a separate container.
@@ -204,9 +204,9 @@ The fixture intentionally uses a relative local module source to test this check
 
 The pinned Floci version can lose concurrent updates to a REST resource's method map, so the integration harness serializes apply/destroy operations with `-parallelism=1`. Normal module consumers retain Terraform's default parallelism.
 
-**Known integration-test blocker:** the strict no-drift gate currently fails for callable V1 APIs. Floci reads back integration `timeout_milliseconds` as `0` instead of `29000` and adds an empty Lambda `environment` block. The timeout discrepancy also changes the deployment fingerprint. These gaps are present in both the pinned 1.5.34 source and release 1.7.0. The harness deliberately fails on this drift; it does not ignore resource changes or alter AWS configuration to match the emulator. Consequently, `make test-all` is not currently green, and its later code-update checks are not reached until this compatibility issue is resolved.
+The test emulator uses a [pinned Floci 1.7.0 compatibility build](tests/integration/floci/emulator/README.md). Its small source patch persists REST integration timeouts and omits empty Lambda environments; independent AWS CLI probes check these behaviors before deployment. The module hashes only configured route/integration fields for redeployment, excluding provider-generated metadata that can change during refresh. No-drift checks remain strict, and changing Lambda source alone does not redeploy the API.
 
-A separate local Podman diagnostic verified initial GET/POST/PUT responses and a changed deployed code hash after modifying an imported TypeScript file. Post-update HTTP invocation failed with `Broken pipe` in Floci's Lambda container launcher. The full update-and-invoke lifecycle remains unverified; this diagnostic is not a passing acceptance run.
+Floci 1.7.0 also includes upstream Lambda runtime/code-volume fixes. The acceptance flow verifies GET/POST/PUT responses both before and after changing an imported TypeScript file, the changed deployed code hash, empty plans, and destruction. Set `TERRABLE_FLOCI_IMAGE` to evaluate a candidate upstream image with the same checks; remove the test-only patch once an upstream release passes the full flow.
 
 ## Development approach
 

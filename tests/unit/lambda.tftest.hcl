@@ -131,6 +131,33 @@ run "connects_root_methods_to_their_handlers_and_deploys_a_stage" {
   }
 }
 
+run "fingerprints_route_configuration_not_provider_metadata" {
+  command = apply
+
+  override_resource {
+    target = aws_api_gateway_integration.routes["GET /"]
+    values = {
+      cache_namespace        = "provider-generated-cache-key"
+      response_transfer_mode = "BUFFERED"
+    }
+  }
+
+  assert {
+    condition = aws_api_gateway_deployment.this[0].triggers.redeployment == sha1(jsonencode({
+      for route, handler_name in { "GET /" = "Echo", "POST /" = "Echo", "PUT /" = "Other" } : route => {
+        rest_api_id                        = aws_api_gateway_rest_api.this[0].id
+        resource_id                        = aws_api_gateway_rest_api.this[0].root_resource_id
+        http_method                        = split(" ", route)[0]
+        authorization                      = "NONE"
+        integration_http_method            = "POST"
+        type                               = "AWS_PROXY"
+        uri                                = aws_lambda_function.handlers[handler_name].invoke_arn
+      }
+    }))
+    error_message = "Deployment fingerprints must cover configured routes and handler bindings, excluding provider-generated integration metadata."
+  }
+}
+
 run "supports_a_writable_custom_build_directory" {
   command = plan
   variables {
