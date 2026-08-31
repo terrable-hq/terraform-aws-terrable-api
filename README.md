@@ -146,6 +146,13 @@ make test-bruno
 # Deploy to Floci, inspect resources, run the Bruno collection, and tear it down
 make test-floci
 
+# Run just one independent deployment scenario
+./scripts/test-floci.sh http-api
+./scripts/test-floci.sh rest-api
+
+# Check scenario selection, isolation and cleanup with a fake container engine
+make test-scenarios
+
 # Run all checks locally (CI runs the same checks in separate jobs)
 make test-all
 ```
@@ -158,24 +165,29 @@ TERRABLE_CONTAINER_ENGINE=podman make test-all
 
 ### Continuous integration
 
-The `Test` workflow runs four independent jobs in parallel on pull requests and pushes to `main`:
+The `Test` workflow runs independent checks in parallel on pull requests and pushes to `main`. Integration tests use a two-entry matrix:
 
 | Check | Coverage |
 | --- | --- |
 | Terraform tests | `make test-unit`: formatting, validation and module contract tests. |
-| Integration tests | `scripts/test-floci.sh`: deploy to stock Floci, AWS CLI inspection, Bruno requests, Lambda source update, plan assertions and destroy. |
-| Test harness tests | `make test-bruno`, `make test-floci-plan` and `make test-preparation`: runner positive/negative cases, drift-exemption tests and concurrent image preparation/failure checks. |
+| Integration tests (http-api) | Provision the HTTP API, independently verify its identity/protocol/endpoint through AWS CLI, check a refreshed plan and destroy. |
+| Integration tests (rest-api) | Provision the REST API/Lambda, inspect AWS resources, run Bruno requests, update Lambda source, repeat verification, check both refreshed plans and destroy. |
+| Test harness tests | `make test-bruno`, `make test-floci-plan`, `make test-preparation` and `make test-scenarios`: runner positive/negative cases, drift exemptions, concurrent image preparation, scenario isolation and failure cleanup. |
 | Provider lock checks | `make test-locks`: verified provider checksums for Linux AMD64 and ARM64. |
 
-Each job has its own runner; none waits for another check to pass. The integration lifecycle itself remains sequential, and its Bruno reports and plan JSON are uploaded as `integration-results` even on failure. The integration job calls the lifecycle script directly because the harness job already runs the plan-checker regression tests. `make test-all` remains the complete local entry point.
+Each job has its own runner; none waits for another check to pass. The matrix permits two concurrent scenarios with `fail-fast: false`, so one failure does not cancel the other. Each scenario owns its Floci instance, network, state and reports; its lifecycle remains sequential. Reports and plans are uploaded as `integration-results-http-api` and `integration-results-rest-api`, even on failure. The harness tests use a pinned upstream Node/Bash image without a Docker socket; no host Node installation or custom image build is required.
 
-If branch protection requires the former `Terraform and Floci` check, replace that requirement with all four names above when adopting this workflow.
+`make test-floci` (or `scripts/test-floci.sh` with no argument) runs both scenarios sequentially locally, allowing reuse of local images and the optional provider cache. `make test-all` remains the complete local entry point. New matrix entries should represent independent deployment configurations, with many assertions per deployment rather than a deployment per HTTP request.
+
+If branch protection requires the former `Integration tests` or `Terraform and Floci` check, replace that requirement with the corresponding names above. Both integration matrix checks should be required.
 
 ### Integration test performance
 
 Before starting the disposable environment, the harness pulls missing Floci, Terraform, AWS CLI and Bruno images concurrently. Images already present are reused; every pull must succeed, and all pulls are awaited even if one fails. No custom image is built. `make test-preparation` checks concurrency, cached-image reuse and failure propagation without a real engine or network inside the test container.
 
-CI caches only Terraform provider packages, keyed by runner OS/architecture, Terraform version and both provider lock files. `terraform init -lockfile=readonly` still verifies packages against the committed checksums. State, plans, source copies and Lambda build artifacts remain disposable. The independent provider-lock job still verifies signed registry packages for both architectures.
+CI caches only Terraform provider packages, keyed by runner OS/architecture, Terraform version and all provider lock files. Matrix jobs can restore the same cache into separate runner-local directories; they never write to a shared live provider directory. `terraform init -lockfile=readonly` still verifies packages against the committed checksums. State, plans, source copies and Lambda build artifacts remain disposable. The independent provider-lock job still verifies signed registry packages for both architectures.
+
+GitHub-hosted jobs have [separate fresh runners](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job): pulling images in a preparation job does not preload the matrix runners. A `docker save` archive could be cached or uploaded and then downloaded and loaded by each job, but that adds serialization, transfer and load costs (and a preparation dependency on cold runs). We retain concurrent direct pulls per job until measurements justify an image archive. Docker build-layer caches are not a substitute for loading these upstream runtime images. No separate preparation job gates the matrix.
 
 Local provider caching is optional:
 
@@ -185,17 +197,18 @@ TERRABLE_PROVIDER_CACHE_DIR="$PWD/.terrable/provider-cache" make test-floci
 
 Use a separate cache directory for concurrently running local lifecycles: Terraform does not guarantee concurrent writes to a shared plugin cache. The cache is an optimization, not a prerequisite; omit the variable to install providers afresh.
 
-Phase durations and total elapsed seconds are printed and saved to `.terrable/test-results/floci/timings.tsv`, alongside the plans and Bruno reports uploaded by CI. Compare cold and warm runs separately. All AWS CLI checks, both Bruno runs, the source/hash update, refreshed plan assertions and destroy remain required and sequential; apply/destroy retain `-parallelism=1` for the known Floci race.
+Phase durations and total elapsed seconds are printed and saved to `.terrable/test-results/floci/<scenario>/timings.tsv`, alongside the plans and Bruno reports uploaded by CI. Compare cold and warm runs separately. All existing AWS CLI checks remain; the REST scenario retains both Bruno runs, the source/hash update and both refreshed plan assertions. Each scenario requires destroy, and apply/destroy retain `-parallelism=1` for the known Floci race.
 
 ### Provider lock files
 
-Both the root and Floci fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
+The root and both Floci fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
 
 After changing provider versions, regenerate the platform checksums and synchronise the fixture:
 
 ```shell
 ./scripts/terraform.sh providers lock -platform=linux_amd64 -platform=linux_arm64
 cp .terraform.lock.hcl tests/integration/floci/api_gateway/.terraform.lock.hcl
+cp .terraform.lock.hcl tests/integration/floci/http_api/.terraform.lock.hcl
 make test-locks
 ```
 
@@ -215,17 +228,17 @@ bash scripts/bruno.sh https://your-api.example/default/
 
 The endpoint must be reachable **from the container**; `localhost` refers to that container, not your host. Set `TERRABLE_BRUNO_NETWORK` to join an existing Docker/Podman network when needed. Alternatively, open `Terrable Testing` in the optional Bruno desktop app, choose the `Test` environment, set its `base_url` to a reachable endpoint, and run the `API Gateway V1` folder. The disposable Floci test does not publish host ports or leave the API running.
 
-JUnit results go to `.terrable/test-results/bruno/results.xml` for standalone runs, or `.terrable/test-results/floci/{bundled,updated}/results.xml` in the Floci flow. Override `TERRABLE_BRUNO_REPORT_DIR` to choose another output directory. CI preserves reports even when a later drift check fails. The runner returns a nonzero exit code on failed requests or assertions.
+JUnit results go to `.terrable/test-results/bruno/results.xml` for standalone runs, or `.terrable/test-results/floci/rest-api/{bundled,updated}/results.xml` in the Floci flow. Override `TERRABLE_BRUNO_REPORT_DIR` to choose another output directory. CI preserves reports even when a later drift check fails. The runner returns a nonzero exit code on failed requests or assertions.
 
 `make test-bruno` exercises the actual CLI against a small containerized HTTP fixture, including endpoint/prefix overrides and deliberately wrong bodies/statuses. Expected rejections print explicit `PASS` messages; detailed Bruno output is shown if a negative case unexpectedly succeeds or fails without its report. This checks the runner, not AWS behavior: `make test-floci` remains the deployed-API acceptance test.
 
 ### Floci lifecycle
 
-The Floci integration test is intentionally disposable. Each run:
+The Floci integration scenarios are intentionally disposable. The `http-api` scenario provisions only V2, independently verifies its identity, protocol and endpoint with AWS CLI, checks a refreshed plan and destroys it. It has no Lambda routes to invoke. The `rest-api` scenario:
 
 1. Starts the pinned, unmodified Floci 1.7.0 image on an isolated network.
 2. Applies the module through an ordinary consumer fixture.
-3. Calls API Gateway V2 and V1 from a separate pinned AWS CLI container.
+3. Calls API Gateway V1 from a separate pinned AWS CLI container.
 4. Verifies API identities, V1 root methods and Lambda configuration, then runs the stored Bruno GET/POST/PUT requests and assertions from a separate container.
 5. Changes an imported TypeScript file in a disposable source copy and verifies both the deployed Lambda code hash and HTTP responses change.
 6. Checks plans before and after the code update for unexpected drift, with only the two exact Floci read-back exceptions below.

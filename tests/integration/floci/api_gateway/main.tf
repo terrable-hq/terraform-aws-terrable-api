@@ -32,12 +32,6 @@ provider "aws" {
   }
 }
 
-module "subject" {
-  source = "../../../.."
-
-  api_name = "terrable-floci-test"
-}
-
 module "subject_v1" {
   source = "../../../.."
 
@@ -55,18 +49,6 @@ module "subject_v1" {
       }
     }
   }
-}
-
-output "api_id" {
-  value = module.subject.api_id
-}
-
-output "api_endpoint" {
-  value = module.subject.api_endpoint
-}
-
-output "execution_arn" {
-  value = module.subject.execution_arn
 }
 
 output "v1_api_id" {

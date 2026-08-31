@@ -24,9 +24,14 @@ jobs:
         run: make test-unit
 
   integration:
-    name: Integration tests
+    name: Integration tests (${{ matrix.scenario }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        scenario: [http-api, rest-api]
     env:
       TERRABLE_PROVIDER_CACHE_DIR: ${{ github.workspace }}/.terrable/provider-cache
 
@@ -40,19 +45,21 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .terrable/provider-cache
-          key: integration-providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.terraform-version', '.terraform.lock.hcl', 'tests/integration/floci/api_gateway/.terraform.lock.hcl') }}
+          key: integration-providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.terraform-version', '.terraform.lock.hcl', 'tests/integration/floci/*/.terraform.lock.hcl') }}
 
       # Keep apply, HTTP checks, source update, plan checks and destroy together.
       # The assertion's regression tests run separately in the harness job.
       - name: Run deployed API lifecycle
-        run: ./scripts/test-floci.sh
+        env:
+          TERRABLE_TEST_SCENARIO: ${{ matrix.scenario }}
+        run: ./scripts/test-floci.sh "$TERRABLE_TEST_SCENARIO"
 
       - name: Preserve integration reports and plans
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: integration-results
-          path: .terrable/test-results/
+          name: integration-results-${{ matrix.scenario }}
+          path: .terrable/test-results/floci/${{ matrix.scenario }}/
           if-no-files-found: ignore
 
   harness:
@@ -72,6 +79,9 @@ jobs:
 
       - name: Test concurrent preparation and pull failures
         run: make test-preparation
+
+      - name: Test scenario isolation and lifecycle failure propagation
+        run: make test-scenarios
 
   provider-locks:
     name: Provider lock checks

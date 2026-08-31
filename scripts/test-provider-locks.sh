@@ -15,10 +15,12 @@ else
   exit 1
 fi
 
-if ! cmp -s "$terrable_root/.terraform.lock.hcl" "$terrable_root/tests/integration/floci/api_gateway/.terraform.lock.hcl"; then
-  echo "The root and Floci integration provider lock files must match." >&2
-  exit 1
-fi
+for terrable_fixture in api_gateway http_api; do
+  if ! cmp -s "$terrable_root/.terraform.lock.hcl" "$terrable_root/tests/integration/floci/$terrable_fixture/.terraform.lock.hcl"; then
+    echo "The root and $terrable_fixture provider lock files must match." >&2
+    exit 1
+  fi
+done
 
 terrable_terraform_version="$(tr -d '[:space:]' < "$terrable_root/.terraform-version")"
 terrable_volume="$terrable_root:/workspace:ro"
@@ -39,7 +41,7 @@ exec "$terrable_engine" run --rm \
     cd "$lock_check_dir"
     terraform providers lock -platform=linux_amd64 -platform=linux_arm64
     if ! cmp -s /workspace/.terraform.lock.hcl .terraform.lock.hcl; then
-      echo "Provider locks are incomplete for Linux AMD64/ARM64. Regenerate both lock files; see README.md." >&2
+      echo "Provider locks are incomplete for Linux AMD64/ARM64. Regenerate all lock files; see README.md." >&2
       diff -u /workspace/.terraform.lock.hcl .terraform.lock.hcl || true
       exit 1
     fi
