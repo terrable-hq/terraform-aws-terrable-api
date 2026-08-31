@@ -1,5 +1,27 @@
 # Changelog
 
+## 31/08/2026
+
+- Make V2 HTTP APIs callable with bundled root handlers, per-handler IAM/logs, scoped Lambda permissions and automatic `$default` stage deployment. V2 uses its native payload 2.0 event contract; V1 behaviour and empty V2 APIs are preserved.
+- Verify both API versions through the same consumer-visible lifecycle: deploy, call GET/POST/PUT, update imported source, require updated responses, and destroy. Remove resource-shape assertions, plan exceptions and tests of the test harness.
+- Run HTTP and REST integration scenarios independently in CI, retain their Bruno reports, and keep `make test-all` as the complete local check.
+- Cache verified provider packages in CI and retain signed provider-lock coverage for Linux AMD64 and ARM64.
+- Document the verified Colima/Docker lifecycle and the separate Podman Lambda-restart failure.
+
+## 30/08/2026
+
+- Prevented unnecessary API Gateway deployments by hashing configured route and handler bindings instead of provider-generated resource metadata.
+- Use the unmodified, pinned Floci 1.7.0 image: removed the custom Java/Maven build, source patch and emulator-specific probes. Plan checks explicitly allow only the fixture's missing default integration timeout and empty Lambda environment read-back differences; focused regression tests reject unrelated drift, and production resources are unchanged.
+- Documented a stock-Floci native runtime failure on macOS/Podman after Lambda code updates (Docker `Broken pipe`, HTTP 502). The HTTP assertion remains enabled; the full stock-image lifecycle is not yet green.
+- Clarified Bruno negative-test output: expected response rejections now print explicit passes instead of misleading failure summaries.
+- Fixed read-only Terraform validation on Linux AMD64 CI by adding verified AWS and Packager checksums to both provider lock files. Added a cross-architecture lockfile check and documented regeneration for AMD64/ARM64 contributors.
+- Run the stored Bruno YAML requests against the deployed Floci API using a pinned official CLI container; contributors need no host Bruno or Node.js installation. Preserve existing collection content and keep HTTP assertions in the request files.
+- Added positive/negative Bruno runner checks, JUnit reports retained in CI, and endpoint/environment injection for disposable deployments.
+- Added an API Gateway V1 option that creates a REST API and validated root methods from handler HTTP declarations, with independent Floci verification.
+- Bundle JavaScript/TypeScript handlers with the self-contained Packager 0.2.0 provider, without a separate Node.js or Rolldown installation. Artifacts use a configurable `.terrable/build` directory.
+- Deploy V1 handlers as Node.js Lambdas with per-handler execution roles and logs, root-scoped invocation permissions, proxy integrations and a callable `default` stage.
+- Added Floci HTTP and imported-source update checks, unexpected-drift checks and disposable cleanup. The test requires the local container-engine socket to launch Lambda runtimes.
+
 ## 29/08/2026
 
 - Established the initial Terrable module foundation with API Gateway v2 provisioning, focused Terraform contract tests, Floci-backed integration testing, continuous integration, and contributor documentation.

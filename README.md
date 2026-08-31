@@ -5,7 +5,7 @@
 Terrable API aims to provide the compact developer experience of a serverless application manifest while keeping infrastructure declarative, inspectable, and owned by Terraform. A module instance represents one API and, as the project grows, will connect concise handler definitions to API Gateway, Lambda, IAM, logging, and deployment artifacts.
 
 > [!IMPORTANT]
-> Terrable API is experimental and not yet ready for production use. The current implementation creates an API Gateway v2 HTTP API only; it does not yet create routes, stages, integrations, or Lambda functions.
+> Terrable API is experimental and not yet ready for production use. It creates callable API Gateway V2 HTTP APIs or V1 REST APIs with bundled JavaScript/TypeScript Lambdas. Both support unauthenticated methods on `/` only; nested routes are not implemented.
 
 ## Why Terrable API?
 
@@ -39,11 +39,11 @@ module "example_api" {
 }
 ```
 
-This is the target API, not the current released feature set. Registry publication, handler packaging, and HTTP routes are still on the roadmap.
+This is the target API, not the current released feature set. Module Registry publication and nested HTTP routes are still on the roadmap.
 
 ## What works today
 
-The current module creates one API Gateway v2 HTTP API:
+By default, the module creates one API Gateway V2 HTTP API. Without handlers it remains empty:
 
 ```hcl
 module "example_api" {
@@ -53,21 +53,85 @@ module "example_api" {
 }
 ```
 
+Add handlers to make the V2 API callable. Each handler is bundled once, deployed as a Lambda, and connected to its unauthenticated root methods through a shared Lambda proxy integration:
+
+```hcl
+module "example_api" {
+  source = "../path/to/terrable"
+
+  api_name = "example-api"
+
+  handlers = {
+    TestHandler = {
+      source = "./src/Echo.ts"
+      http = {
+        GET  = "/"
+        POST = "/"
+        PUT  = "/"
+      }
+    }
+  }
+}
+```
+
+Both API versions accept `ANY`, `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST`, and `PUT` (case-insensitive). Only `/` is supported, with one handler per method. `ANY` permissions wildcard the method only; invocation permissions remain scoped to the selected API, stage and root path.
+
+V2 routes are published automatically to the `$default` stage, so `api_endpoint` is callable without a stage suffix. V2 uses [Lambda payload format `2.0`](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html): handlers read the method from `event.requestContext.http.method` and the body from `event.body`.
+
+Set `api_gateway_v1 = {}` in the same module block to use a regional V1 REST API instead. V1 routes are published to the named `default` stage and `api_endpoint` includes `/default`. Packaging, runtime settings, IAM and logs are shared between both versions.
+
+For example, a V2 `src/Echo.ts` can export:
+
+```typescript
+type Event = {
+  requestContext: { http: { method: string } };
+  body: string | null;
+};
+
+export async function handler(event: Event) {
+  return {
+    statusCode: 200,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      method: event.requestContext.http.method,
+      body: event.body,
+    }),
+  };
+}
+```
+
+V1 handlers receive the method as `event.httpMethod` instead.
+
+### Lambda packaging
+
+The module uses [`terrable-hq/packager` 0.2.0](https://registry.terraform.io/providers/terrable-hq/packager/0.2.0). `terraform init` installs the provider normally. Its embedded esbuild bundles JavaScript/TypeScript imports into a deterministic ZIP containing CommonJS `index.js`; **Node.js, npm and Rolldown are not required for bundling**. Node.js runs in AWS Lambda, not on the machine running Terraform.
+
+- Export a function named `handler`. Lambdas use `nodejs22.x`, `index.handler`, 128 MB memory and a 3-second timeout.
+- Relative handler sources and `build_directory` resolve from the root Terraform configuration. When composing another local module, pass `${path.module}/src/Echo.ts` to locate sources beside that module.
+- Artifacts default to `.terrable/build` (gitignored). Set `build_directory` to a writable absolute or root-relative directory when sources are read-only. Preserve artifacts at the same path between a saved plan and its apply.
+- Changes to imported source files are rebundled and uploaded through Lambda's `source_code_hash`.
+- Install third-party dependencies into `node_modules` before planning. Packager transpiles TypeScript without type-checking and is not a package installer; native addons, extra assets and bundler plugins are not supported by this module.
+- Each Lambda has its own execution role, log group (14-day retention), and permissions to write only its own logs. Application IAM, environment variables and runtime tuning are not exposed yet.
+- Function and role names are `${api_name}-${handler_name}`; keep the combined name within 64 characters using letters, digits, `_` and `-`.
+
 Inputs:
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
-| `api_name` | `string` | Yes | Name of the API Gateway HTTP API. |
+| `api_name` | `string` | Yes | Name of the selected API Gateway API. |
+| `api_gateway_v1` | `object({})` | No | Selects an API Gateway V1 REST API when set. |
+| `handlers` | `map(object)` | No | Handler sources and HTTP method-to-root-path mappings. Bundled and deployed for V1 or V2. |
+| `build_directory` | `string` | No | Artifact directory; defaults to `.terrable/build`. |
 
 Outputs:
 
 | Name | Description |
 | --- | --- |
 | `api_id` | API Gateway API ID. |
-| `api_endpoint` | Default API endpoint. |
+| `api_endpoint` | V1 `default` stage URL, or the V2 API endpoint. `null` for V1 without routes; V2 retains its endpoint but is not callable without routes. |
 | `execution_arn` | API Gateway execution ARN. |
 
-Because there is no stage or route yet, the resulting API is not callable. The current slice exists to establish the public module contract and prove the local testing methodology before adding deployment complexity.
+Selecting V1 replaces the V2 API rather than upgrading it in place; review the plan before switching an existing deployment. Existing empty V2 APIs keep their identity and outputs. V2 handler declarations that were previously ignored now create Lambda resources and routes; review that plan when upgrading.
 
 ## Local development
 
@@ -76,37 +140,82 @@ Because there is no stage or route yet, the resulting API is not callable. The c
 - GNU Make.
 - Docker or Podman with a running container engine.
 
-Terraform, the AWS provider, Floci, and the AWS CLI are run from pinned container images. A host Terraform or AWS installation is not required.
+Terraform, Floci and Bruno run in pinned upstream container images; provider versions are recorded in the dependency lock files. A host Terraform, AWS CLI, Bruno, Node.js, Rolldown, Java or Maven installation is not required.
+
+The Floci test mounts the engine's Docker-compatible socket so it can launch real Lambda runtime containers. This gives Floci control of that engine: use a trusted local development engine, not a production daemon. Podman's socket is detected automatically; use `TERRABLE_DOCKER_SOCKET=/path/to/socket` for a nonstandard Docker socket. No host ports or real AWS credentials are used.
 
 ### Run the tests
 
 ```shell
-# Fast Terraform contract tests with a mocked AWS provider
+# Fast Terraform contract tests with mocked providers
 make test
 
-# Deploy to Floci, inspect the API independently, and tear it down
+# Deploy both API versions, call them, update their code, and tear them down
 make test-floci
 
-# Run both suites
+# Verify signed provider checksums for Linux AMD64 and ARM64 containers
+make test-locks
+
+# Run every check
 make test-all
 ```
 
-Set the container engine explicitly when both are installed:
+Run one integration scenario with `./scripts/test-floci.sh http-api` or `./scripts/test-floci.sh rest-api`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+
+### Continuous integration
+
+The `Test` workflow runs Terraform tests, provider-lock verification and two independent integration scenarios in parallel. Each integration job deploys one API version, runs the same GET/POST/PUT behaviour checks, updates an imported source file, verifies the changed responses, and destroys the deployment. HTTP reports are retained even when a later step fails.
+
+`make test-floci` runs both scenarios sequentially locally. Provider caching is optional:
 
 ```shell
-TERRABLE_CONTAINER_ENGINE=podman make test-all
+TERRABLE_PROVIDER_CACHE_DIR="$PWD/.terrable/provider-cache" make test-floci
 ```
 
-The Floci integration test is intentionally disposable. Each run:
+Each scenario owns its emulator, network, state, source copy, build artifacts and reports. The harness attempts destroy and container/network cleanup on every failure path. Apply and destroy use `-parallelism=1` for a known Floci REST-method race; module consumers retain Terraform's normal parallelism.
 
-1. Starts a fresh, in-memory Floci container on an isolated network.
-2. Applies the module through an ordinary consumer fixture.
-3. Calls API Gateway `GetApi` from a separate pinned AWS CLI container.
-4. Verifies the deployed API ID, name, protocol, and endpoint.
-5. Requires a no-drift Terraform plan.
-6. Destroys the API and removes its state, containers, and network.
+### Provider lock files
 
-Future route-bearing tests will also invoke the deployed endpoint over HTTP. Floci verifies the local integration contract; it is not treated as proof of complete AWS parity.
+The root and both Floci fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
+
+After changing provider versions, regenerate the platform checksums and synchronise the fixture:
+
+```shell
+./scripts/terraform.sh providers lock -platform=linux_amd64 -platform=linux_arm64
+cp .terraform.lock.hcl tests/integration/floci/api_gateway/.terraform.lock.hcl
+cp .terraform.lock.hcl tests/integration/floci/http_api/.terraform.lock.hcl
+make test-locks
+```
+
+`scripts/test-provider-locks.sh` checks lockfile equality, then uses Terraform's [signed registry package verification](https://developer.hashicorp.com/terraform/cli/commands/providers/lock) in a disposable container to ensure neither architecture needs additional checksums. It downloads both architectures' packages without executing foreign binaries or modifying the checkout. `make test-all` runs this check before the suites.
+
+### Behaviour integration tests
+
+`Terrable Testing/API Gateway V1` contains the GET/POST/PUT requests and response assertions used for both API versions. The folder keeps its existing name so the collection remains unchanged. The containerized Bruno runner joins the disposable Floci network and receives the deployed endpoint; no URL editing or host installation is needed.
+
+Each scenario verifies only observable behaviour:
+
+1. Apply an ordinary consumer configuration.
+2. Call GET, POST and PUT and require their expected status and complete response body.
+3. Change an imported TypeScript file and apply again.
+4. Call the same endpoints and require the updated response.
+5. Destroy the deployment and clean up its disposable environment.
+
+This proves that Terraform creates a callable API, routes each method to Lambda, packages imported code, deploys changes, and returns Lambda responses. It deliberately does not assert emulator resource IDs, provider read-back shapes, Lambda ZIP hashes or refreshed-plan internals. Terraform contract tests separately cover declared configuration such as permissions and integration settings.
+
+V2 uses API Gateway payload format `2.0`; its fixture reads `event.requestContext.http.method`. V1 retains the payload 1.0 `event.httpMethod` contract. Floci exercises these same event shapes, so the HTTP tests no longer contain a payload-format fallback.
+
+The fixture intentionally uses a relative local module source to test this checkout. Floci is useful behavioural evidence, but it does not prove AWS IAM enforcement or complete service parity. A future native-AWS suite can run the same lifecycle against `api_endpoint`, require a normal empty Terraform plan, and use CloudWatch Logs only for explicitly tested logging behaviour or failure diagnostics.
+
+JUnit reports are retained under `.terrable/test-results/floci/<scenario>/{bundled,updated}/results.xml`. The disposable test does not publish host ports or leave the API running.
+
+**Runtime validation (31/08/2026):** both complete stock-Floci HTTP and REST lifecycles pass locally on Colima/Docker, including updated responses and destroy. A prior macOS/Podman source-update run failed when Floci restarted its Lambda runtime container; Docker is the verified local path. This local result does not establish a Linux CI result.
+
+With Colima already running, select Docker explicitly:
+
+```shell
+DOCKER_CONTEXT=colima TERRABLE_CONTAINER_ENGINE=docker make test-all
+```
 
 ## Development approach
 
@@ -123,12 +232,14 @@ Pull requests record the red and green evidence, update user-facing documentatio
 The project is progressing through independently testable vertical slices:
 
 - [x] API Gateway v2 HTTP API creation and outputs.
-- [x] Disposable Floci deployment with independent AWS CLI verification.
-- [ ] A callable route backed by a prebuilt Lambda artifact.
-- [ ] TypeScript packaging and deterministic deployment artifacts.
+- [x] Disposable Floci deployment with endpoint behaviour verification.
+- [x] API Gateway V1 REST API creation with root methods.
+- [x] Callable V1 root routes backed by Lambda proxy integrations and a deployment stage.
+- [x] Equivalent V2 HTTP API root routes, shared Lambda packaging/IAM/logs, and automatic stage deployment.
+- [x] Self-contained TypeScript packaging and deterministic deployment artifacts.
 - [ ] Per-handler IAM, logs, environment, timeout, and memory configuration.
 - [ ] Per-route JWT, Lambda, Cognito, and IAM authorization.
-- [ ] REST APIs, endpoint variants, custom domains, and Route53 aliases.
+- [ ] Nested REST resources, endpoint variants, custom domains, and Route53 aliases.
 - [ ] Real-AWS release integration tests and Terraform Registry publication.
 
 Notable changes are tracked in [CHANGELOG.md](CHANGELOG.md).

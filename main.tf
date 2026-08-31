@@ -1,4 +1,106 @@
+locals {
+  http_routes = {
+    for route in flatten([
+      for name, handler in var.handlers : [
+        for method, path in handler.http : {
+          key     = "${upper(method)} ${path}"
+          method  = upper(method)
+          handler = name
+        }
+      ]
+    ]) : route.key => route
+  }
+
+  api_gateway_v1_routes = var.api_gateway_v1 != null ? local.http_routes : {}
+  api_gateway_v2_routes = var.api_gateway_v1 == null ? local.http_routes : {}
+}
+
+moved {
+  from = aws_apigatewayv2_api.this
+  to   = aws_apigatewayv2_api.this[0]
+}
+
 resource "aws_apigatewayv2_api" "this" {
+  count = var.api_gateway_v1 == null ? 1 : 0
+
   name          = var.api_name
   protocol_type = "HTTP"
+}
+
+resource "aws_api_gateway_rest_api" "this" {
+  count = var.api_gateway_v1 != null ? 1 : 0
+
+  name = var.api_name
+
+  endpoint_configuration {
+    types = ["REGIONAL"]
+  }
+}
+
+resource "aws_api_gateway_integration" "routes" {
+  for_each = local.api_gateway_v1_routes
+
+  rest_api_id             = aws_api_gateway_method.routes[each.key].rest_api_id
+  resource_id             = aws_api_gateway_method.routes[each.key].resource_id
+  http_method             = aws_api_gateway_method.routes[each.key].http_method
+  integration_http_method = "POST"
+  type                    = "AWS_PROXY"
+  uri                     = aws_lambda_function.handlers[each.value.handler].invoke_arn
+}
+
+resource "aws_lambda_permission" "routes" {
+  for_each = local.api_gateway_v1_routes
+
+  statement_id  = "ApiGateway-${each.value.method}"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.handlers[each.value.handler].function_name
+  principal     = "apigateway.amazonaws.com"
+  # An empty path after the final slash scopes invocation to the root resource.
+  source_arn = "${aws_api_gateway_rest_api.this[0].execution_arn}/default/${each.value.method == "ANY" ? "*" : each.value.method}/"
+}
+
+resource "aws_api_gateway_deployment" "this" {
+  count = length(local.api_gateway_v1_routes) > 0 ? 1 : 0
+
+  rest_api_id = aws_api_gateway_rest_api.this[0].id
+  # REST deployments are snapshots: route edits must produce a fresh deployment,
+  # including reassigning a method to a different handler without changing its ID.
+  # Hash only configured fields; computed metadata can settle during refresh and
+  # must not cause a replacement immediately after a successful deployment.
+  triggers = {
+    redeployment = sha1(jsonencode({
+      for key, integration in aws_api_gateway_integration.routes : key => {
+        rest_api_id             = integration.rest_api_id
+        resource_id             = integration.resource_id
+        http_method             = integration.http_method
+        authorization           = aws_api_gateway_method.routes[key].authorization
+        integration_http_method = integration.integration_http_method
+        type                    = integration.type
+        uri                     = integration.uri
+      }
+    }))
+  }
+
+  depends_on = [aws_lambda_permission.routes]
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_api_gateway_stage" "this" {
+  count = length(local.api_gateway_v1_routes) > 0 ? 1 : 0
+
+  rest_api_id   = aws_api_gateway_rest_api.this[0].id
+  deployment_id = aws_api_gateway_deployment.this[0].id
+  stage_name    = "default"
+}
+
+resource "aws_api_gateway_method" "routes" {
+  for_each = local.api_gateway_v1_routes
+
+  rest_api_id   = aws_api_gateway_rest_api.this[0].id
+  resource_id   = aws_api_gateway_rest_api.this[0].root_resource_id
+  http_method   = each.value.method
+  authorization = "NONE"
 }

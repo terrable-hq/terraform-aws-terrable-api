@@ -32,8 +32,9 @@ elif [[ "$terrable_engine_name" == "docker" && "$(uname -s)" == "Linux" ]]; then
   terrable_identity_args+=(--user "$(id -u):$(id -g)")
 fi
 
+# macOS Bash 3.2 + nounset needs a guarded expansion for the empty Docker array.
 exec "$terrable_engine" run --rm \
-  "${terrable_identity_args[@]}" \
+  ${terrable_identity_args[@]+"${terrable_identity_args[@]}"} \
   --env CHECKPOINT_DISABLE=1 \
   --volume "$terrable_volume" \
   --workdir /workspace \
