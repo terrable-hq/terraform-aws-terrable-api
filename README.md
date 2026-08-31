@@ -142,7 +142,7 @@ V1 handlers receive the method as `event.httpMethod` instead.
 
 The module uses [`terrable-hq/packager` 0.2.0](https://registry.terraform.io/providers/terrable-hq/packager/0.2.0). `terraform init` installs the provider normally. Its embedded esbuild bundles JavaScript/TypeScript imports into a deterministic ZIP containing CommonJS `index.js`; **Node.js, npm and Rolldown are not required for bundling**. Node.js runs in AWS Lambda, not on the machine running Terraform.
 
-- Export a function named `handler`. Lambdas default to `nodejs22.x` and use `index.handler`, 128 MB memory and a 3-second timeout. Set `runtime` to pass another runtime identifier through to AWS for every handler; Terrable does not maintain an allow-list, so new AWS runtime versions do not require a module release.
+- Export a function named `handler`. Lambdas default to `nodejs24.x` and use `index.handler`, 128 MB memory and a 3-second timeout. Set `runtime` to pass another runtime identifier through to AWS for every handler; Terrable does not maintain an allow-list, so new AWS runtime versions do not require a module release.
 - Relative handler sources and `build_directory` resolve from the root Terraform configuration. When composing another local module, pass `${path.module}/src/Echo.ts` to locate sources beside that module.
 - Artifacts default to `.terrable/build` (gitignored). Set `build_directory` to a writable absolute or root-relative directory when sources are read-only. Preserve artifacts at the same path between a saved plan and its apply.
 - Changes to imported source files are rebundled and uploaded through Lambda's `source_code_hash`.
@@ -167,7 +167,7 @@ Inputs:
 | `api_name` | `string` | Yes | Name of the selected API Gateway API. |
 | `api_gateway_v1` | `object({ endpoint_type?, vpc_endpoint_ids?, resource_policy? })` | No | Selects a V1 REST API. Defaults to `REGIONAL`; also supports `EDGE` and `PRIVATE`. Private APIs require endpoint IDs and a JSON resource policy. |
 | `handlers` | `map(object)` | No | Handler sources and HTTP method-to-root-path mappings. Bundled and deployed for V1 or V2. |
-| `runtime` | `string` | No | AWS Lambda runtime identifier for every handler; defaults to `nodejs22.x`. |
+| `runtime` | `string` | No | AWS Lambda runtime identifier for every handler; defaults to `nodejs24.x`. |
 | `build_directory` | `string` | No | Artifact directory; defaults to `.terrable/build`. |
 | `tags` | `map(string)` | No | Tags added to every taggable deployment resource. `terrable:deployment` is reserved and added automatically. |
 | `deployment_grouping_enabled` | `bool` | No | Add Terrable's deployment tag and create the AWS Resource Group; defaults to `true`. Disable only for unsupported emulators. |

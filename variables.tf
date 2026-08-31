@@ -96,7 +96,7 @@ variable "handlers" {
 variable "runtime" {
   description = "AWS Lambda runtime identifier applied to every handler. AWS and the AWS provider determine which values are supported."
   type        = string
-  default     = "nodejs22.x"
+  default     = "nodejs24.x"
   nullable    = false
 }
 

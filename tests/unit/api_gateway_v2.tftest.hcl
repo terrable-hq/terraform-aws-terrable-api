@@ -98,7 +98,7 @@ run "bundles_and_deploys_v2_handlers_with_the_existing_lambda_contract" {
         data.packager_bundle.handlers[name].output_directory == ".terrable/build" &&
         aws_lambda_function.handlers[name].filename == data.packager_bundle.handlers[name].artifact_path &&
         aws_lambda_function.handlers[name].source_code_hash == data.packager_bundle.handlers[name].base64sha256 &&
-        aws_lambda_function.handlers[name].runtime == "nodejs22.x" &&
+        aws_lambda_function.handlers[name].runtime == "nodejs24.x" &&
         aws_lambda_function.handlers[name].handler == "index.handler" &&
         aws_lambda_function.handlers[name].memory_size == 128 &&
         aws_lambda_function.handlers[name].timeout == 3 &&
