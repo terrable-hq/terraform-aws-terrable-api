@@ -36,11 +36,15 @@ resource "aws_apigatewayv2_api" "this" {
 resource "aws_api_gateway_rest_api" "this" {
   count = var.api_gateway_v1 != null ? 1 : 0
 
-  name = var.api_name
-  tags = local.deployment_tags
+  name   = var.api_name
+  policy = var.api_gateway_v1.resource_policy
+  tags   = local.deployment_tags
 
   endpoint_configuration {
-    types = ["REGIONAL"]
+    types            = [var.api_gateway_v1.endpoint_type]
+    vpc_endpoint_ids = var.api_gateway_v1.endpoint_type == "PRIVATE" ? var.api_gateway_v1.vpc_endpoint_ids : null
+    # AWS supports only dual-stack addressing for private REST APIs.
+    ip_address_type = var.api_gateway_v1.endpoint_type == "PRIVATE" ? "dualstack" : null
   }
 }
 

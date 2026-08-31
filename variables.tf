@@ -23,9 +23,46 @@ variable "deployment_grouping_enabled" {
 }
 
 variable "api_gateway_v1" {
-  description = "Selects an API Gateway V1 REST API when set."
-  type        = object({})
-  default     = null
+  description = "Selects an API Gateway V1 REST API and configures its endpoint. PRIVATE APIs require VPC endpoint IDs and a resource policy."
+  type = object({
+    endpoint_type    = optional(string, "REGIONAL")
+    vpc_endpoint_ids = optional(set(string), [])
+    resource_policy  = optional(string)
+  })
+  default = null
+
+  validation {
+    condition = var.api_gateway_v1 == null ? true : contains(
+      ["REGIONAL", "EDGE", "PRIVATE"],
+      var.api_gateway_v1.endpoint_type
+    )
+    error_message = "api_gateway_v1.endpoint_type must be REGIONAL, EDGE, or PRIVATE."
+  }
+
+  validation {
+    condition = var.api_gateway_v1 == null ? true : (
+      var.api_gateway_v1.endpoint_type == "PRIVATE" ?
+      length(var.api_gateway_v1.vpc_endpoint_ids) > 0 :
+      length(var.api_gateway_v1.vpc_endpoint_ids) == 0
+    )
+    error_message = "api_gateway_v1.vpc_endpoint_ids must contain at least one endpoint for PRIVATE APIs and must be empty for public APIs."
+  }
+
+  validation {
+    condition = var.api_gateway_v1 == null ? true : (
+      var.api_gateway_v1.endpoint_type != "PRIVATE" ? true :
+      var.api_gateway_v1.resource_policy != null
+    )
+    error_message = "PRIVATE APIs require api_gateway_v1.resource_policy."
+  }
+
+  validation {
+    condition = var.api_gateway_v1 == null ? true : (
+      var.api_gateway_v1.resource_policy == null ? true :
+      can(jsondecode(var.api_gateway_v1.resource_policy).Statement)
+    )
+    error_message = "api_gateway_v1.resource_policy must be a JSON object containing Statement."
+  }
 }
 
 variable "handlers" {
