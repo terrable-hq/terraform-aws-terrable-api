@@ -10,7 +10,7 @@ variable "api_gateway_v1" {
 }
 
 variable "handlers" {
-  description = "JavaScript/TypeScript handlers exporting handler, with HTTP method-to-root-path mappings for V1. Sources are relative to the root Terraform configuration."
+  description = "JavaScript/TypeScript handlers exporting handler, with HTTP method-to-root-path mappings for V1 or V2. Sources are relative to the root Terraform configuration."
   type = map(object({
     source = string
     http   = map(string)
@@ -28,12 +28,12 @@ variable "handlers" {
   }
 
   validation {
-    condition = var.api_gateway_v1 == null || alltrue([
+    condition = alltrue([
       for handler in values(var.handlers) : alltrue([
         for path in values(handler.http) : path == "/"
       ])
     ])
-    error_message = "API Gateway V1 currently supports only the root path (/)."
+    error_message = "API Gateway V1 and V2 currently support only the root path (/)."
   }
 }
 

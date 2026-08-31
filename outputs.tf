@@ -6,7 +6,7 @@ output "api_id" {
 }
 
 output "api_endpoint" {
-  description = "V1 default stage URL (null without routes), or the V2 API endpoint."
+  description = "V1 default stage URL (null without routes), or the V2 API endpoint (callable when routes exist)."
   value = var.api_gateway_v1 != null ? (
     one(aws_api_gateway_stage.this[*].invoke_url)
   ) : aws_apigatewayv2_api.this[0].api_endpoint

@@ -1,5 +1,5 @@
 locals {
-  api_gateway_v1_routes = {
+  http_routes = {
     for route in flatten([
       for name, handler in var.handlers : [
         for method, path in handler.http : {
@@ -9,8 +9,10 @@ locals {
         }
       ]
     ]) : route.key => route
-    if var.api_gateway_v1 != null
   }
+
+  api_gateway_v1_routes = var.api_gateway_v1 != null ? local.http_routes : {}
+  api_gateway_v2_routes = var.api_gateway_v1 == null ? local.http_routes : {}
 }
 
 moved {

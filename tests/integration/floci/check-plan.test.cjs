@@ -57,6 +57,27 @@ test('accepts and names only the two stock-Floci read-back differences', () => {
   assert.doesNotMatch(result.stdout, /PASS: No changes/);
 });
 
+test('accepts the same captured empty Lambda environment in the HTTP fixture', () => {
+  const resource = lambda();
+  resource.address = 'module.subject.aws_lambda_function.handlers["TestHandler"]';
+  const result = run(plan([resource]));
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /KNOWN FLOCI LIMITATION: module.subject.aws_lambda_function/);
+});
+
+for (const [name, mutate] of [
+  ['a source update', resource => { resource.change.after.source_code_hash = 'changed'; }],
+  ['real environment variables', resource => { resource.change.before.environment[0].variables = { KEY: 'value' }; }],
+  ['a different handler', resource => { resource.address = 'module.subject.aws_lambda_function.handlers["Other"]'; }],
+]) {
+  test(`rejects ${name} alongside the HTTP fixture environment difference`, () => {
+    const resource = lambda();
+    resource.address = 'module.subject.aws_lambda_function.handlers["TestHandler"]';
+    mutate(resource);
+    assert.equal(run(plan([resource])).status, 1);
+  });
+}
+
 for (const [name, mutate] of [
   ['a different timeout', p => { p.resource_changes[0].change.after.timeout_milliseconds = 1234; }],
   ['a nonzero observed timeout', p => { p.resource_changes[0].change.before.timeout_milliseconds = 1000; }],

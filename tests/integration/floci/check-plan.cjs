@@ -31,7 +31,8 @@ try {
         && before?.timeout_milliseconds === 0 && after?.timeout_milliseconds === 29000) {
       field = 'timeout_milliseconds';
     } else if (resource.type === 'aws_lambda_function'
-        && resource.address === 'module.subject_v1.aws_lambda_function.handlers["TestHandler"]'
+        && ['module.subject_v1.aws_lambda_function.handlers["TestHandler"]',
+          'module.subject.aws_lambda_function.handlers["TestHandler"]'].includes(resource.address)
         && equal(before?.environment, [{ variables: null }]) && equal(after?.environment, [])) {
       // Floci emits Environment:{} when no variables were configured. The AWS
       // provider records an empty block and plans to remove it. This is NOT an

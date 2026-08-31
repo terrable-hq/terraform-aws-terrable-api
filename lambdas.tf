@@ -1,9 +1,5 @@
-locals {
-  lambda_handlers = var.api_gateway_v1 == null ? {} : var.handlers
-}
-
 data "packager_bundle" "handlers" {
-  for_each = local.lambda_handlers
+  for_each = var.handlers
 
   name              = "${var.api_name}-${each.key}"
   entrypoint        = each.value.source
@@ -12,7 +8,7 @@ data "packager_bundle" "handlers" {
 }
 
 resource "aws_iam_role" "handlers" {
-  for_each = local.lambda_handlers
+  for_each = var.handlers
 
   name = "${var.api_name}-${each.key}"
   assume_role_policy = jsonencode({
@@ -26,14 +22,14 @@ resource "aws_iam_role" "handlers" {
 }
 
 resource "aws_cloudwatch_log_group" "handlers" {
-  for_each = local.lambda_handlers
+  for_each = var.handlers
 
   name              = "/aws/lambda/${var.api_name}-${each.key}"
   retention_in_days = 14
 }
 
 resource "aws_iam_role_policy" "logs" {
-  for_each = local.lambda_handlers
+  for_each = var.handlers
 
   name = "logs"
   role = aws_iam_role.handlers[each.key].id
@@ -48,7 +44,7 @@ resource "aws_iam_role_policy" "logs" {
 }
 
 resource "aws_lambda_function" "handlers" {
-  for_each = local.lambda_handlers
+  for_each = var.handlers
 
   function_name    = "${var.api_name}-${each.key}"
   role             = aws_iam_role.handlers[each.key].arn

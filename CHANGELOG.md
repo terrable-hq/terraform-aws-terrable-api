@@ -2,6 +2,8 @@
 
 ## 31/08/2026
 
+- Make V2 HTTP APIs callable with the same bundled root handlers, per-handler IAM/logs and scoped Lambda permissions as V1. Publish routes automatically at the existing endpoint using payload format 1.0; retain empty-API behavior and validate root paths for both versions. Previously ignored V2 handlers now deploy resources.
+- Extend V2 Floci acceptance to inspect routes, integrations and stages, invoke the existing Bruno requests, and verify source updates and refreshed plans. Document the emulator payload limitation separately from production behavior.
 - Run HTTP API provisioning and the complete REST API/Lambda lifecycle in separate parallel CI matrix jobs, with isolated state/emulators, scenario-specific reports and failure-path regression tests. Keep both scenarios in the default local test command and document why image pulls remain local to each runner.
 - Prepare missing integration-test images concurrently and cache verified provider packages in CI (optional locally), without caching test state or relaxing lifecycle assertions. Add preparation failure-path tests and retained per-phase timing reports to guide further performance work.
 - Split CI into parallel Terraform tests, Integration tests, Test harness tests and Provider lock checks, with separate failure reporting and retained integration reports/plans. Keep `make test-all` as the complete local test command.

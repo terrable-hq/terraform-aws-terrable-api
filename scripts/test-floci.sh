@@ -92,9 +92,11 @@ terrable_identity_args=()
 terrable_floci_security_args=()
 terrable_may_have_state=false
 
-if [[ "$terrable_scenario" == rest-api ]]; then
-  mkdir "$terrable_state_dir/src"
-  cp "$terrable_root/tests/integration/floci/api_gateway/src/"*.ts "$terrable_state_dir/src/"
+# Both versions exercise the same responses and imported-source update.
+mkdir "$terrable_state_dir/src"
+cp "$terrable_root/tests/integration/floci/api_gateway/src/"*.ts "$terrable_state_dir/src/"
+if [[ "$terrable_scenario" == http-api ]]; then
+  cp "$terrable_root/tests/integration/floci/http_api/Echo.ts" "$terrable_state_dir/src/Echo.ts"
 fi
 
 if [[ -e /sys/fs/selinux/enforce ]]; then
@@ -150,7 +152,7 @@ run_bruno() {
   TERRABLE_BRUNO_NETWORK="$terrable_network" \
   TERRABLE_BRUNO_REPORT_DIR="${TERRABLE_BRUNO_REPORT_DIR:-$terrable_report_dir}/$expected_prefix" \
     bash "$terrable_root/scripts/bruno.sh" \
-      "http://floci:4566/restapis/$terrable_v1_api_id/default/_user_request_/" \
+      "$terrable_invoke_endpoint" \
       "$expected_prefix"
 }
 
@@ -299,9 +301,32 @@ if [[ "$terrable_scenario" == http-api ]]; then
     echo "AWS CLI returned endpoint '$terrable_observed_endpoint'; expected '$terrable_api_endpoint'." >&2
     exit 1
   fi
-  record_phase aws_inspection
-  check_plan provisioned
-  record_phase initial_plan
+  terrable_function_name="terrable-floci-test-TestHandler"
+  terrable_invoke_endpoint="http://floci:4566/restapis/$terrable_api_id/\$default/_user_request_/"
+
+  terrable_integrations="$(run_aws apigatewayv2 get-integrations --api-id "$terrable_api_id" \
+    --query '[length(Items),Items[0].IntegrationType,Items[0].IntegrationMethod,Items[0].PayloadFormatVersion,Items[0].IntegrationUri,Items[0].IntegrationId]' --output text)"
+  read -r terrable_integration_count terrable_integration_type terrable_integration_method terrable_payload_version terrable_integration_uri terrable_integration_id <<< "$terrable_integrations"
+  if [[ "$terrable_integration_count" != 1 || "$terrable_integration_type" != AWS_PROXY || "$terrable_integration_method" != POST || "$terrable_payload_version" != 1.0 || "$terrable_integration_uri" != "arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:000000000000:function:$terrable_function_name/invocations" || -z "$terrable_integration_id" ]]; then
+    echo "Unexpected V2 Lambda integration: $terrable_integrations" >&2
+    exit 1
+  fi
+  for terrable_method in GET POST PUT; do
+    terrable_route="$(run_aws apigatewayv2 get-routes --api-id "$terrable_api_id" \
+      --query "Items[?RouteKey=='$terrable_method /'].[RouteKey,AuthorizationType,Target]" --output text)"
+    IFS=$'\t' read -r terrable_route_key terrable_authorization terrable_target <<< "$terrable_route"
+    if [[ "$terrable_route_key" != "$terrable_method /" || "$terrable_authorization" != NONE || "$terrable_target" != "integrations/$terrable_integration_id" ]]; then
+      echo "Unexpected V2 route for $terrable_method: $terrable_route" >&2
+      exit 1
+    fi
+  done
+  terrable_stage="$(run_aws apigatewayv2 get-stage --api-id "$terrable_api_id" \
+    --stage-name '$default' --query '[StageName,AutoDeploy]' --output text)"
+  read -r terrable_stage_name terrable_auto_deploy <<< "$terrable_stage"
+  if [[ "$terrable_stage_name" != '$default' || "$terrable_auto_deploy" != True ]]; then
+    echo "Unexpected V2 stage: $terrable_stage" >&2
+    exit 1
+  fi
 else
   terrable_v1_api_id="$(run_terraform output -no-color -raw v1_api_id)"
   terrable_v1_api_description="$(
@@ -381,37 +406,39 @@ else
   done
 
   terrable_function_name="terrable-floci-v1-test-TestHandler"
-  terrable_lambda_config="$(run_aws lambda get-function-configuration \
-    --function-name "$terrable_function_name" \
-    --query '[Runtime,Handler,CodeSha256]' --output text)"
-  read -r terrable_runtime terrable_handler terrable_original_hash <<< "$terrable_lambda_config"
-  if [[ "$terrable_runtime" != "nodejs22.x" || "$terrable_handler" != "index.handler" || -z "$terrable_original_hash" ]]; then
-    echo "Unexpected Lambda configuration: $terrable_lambda_config" >&2
-    exit 1
-  fi
-
-  record_phase aws_inspection
-  run_bruno bundled
-  record_phase initial_http
-
-  check_plan bundled
-  record_phase initial_plan
-
-  # Changing an imported TypeScript file must update the uploaded ZIP and live response.
-  cp "$terrable_root/tests/integration/floci/api_gateway/updated-message.ts" "$terrable_state_dir/src/message.ts"
-  run_terraform apply -auto-approve -input=false -no-color
-  record_phase source_update
-  terrable_updated_hash="$(run_aws lambda get-function-configuration \
-    --function-name "$terrable_function_name" --query CodeSha256 --output text)"
-  if [[ "$terrable_updated_hash" == "$terrable_original_hash" || -z "$terrable_updated_hash" ]]; then
-    echo "Changing an imported TypeScript file did not update Lambda's code hash." >&2
-    exit 1
-  fi
-  run_bruno updated
-  record_phase updated_verification
-  check_plan updated
-  record_phase updated_plan
+  terrable_invoke_endpoint="http://floci:4566/restapis/$terrable_v1_api_id/default/_user_request_/"
 fi
+
+terrable_lambda_config="$(run_aws lambda get-function-configuration \
+  --function-name "$terrable_function_name" \
+  --query '[Runtime,Handler,CodeSha256]' --output text)"
+read -r terrable_runtime terrable_handler terrable_original_hash <<< "$terrable_lambda_config"
+if [[ "$terrable_runtime" != "nodejs22.x" || "$terrable_handler" != "index.handler" || -z "$terrable_original_hash" ]]; then
+  echo "Unexpected Lambda configuration: $terrable_lambda_config" >&2
+  exit 1
+fi
+
+record_phase aws_inspection
+run_bruno bundled
+record_phase initial_http
+
+check_plan bundled
+record_phase initial_plan
+
+# Changing an imported TypeScript file must update the uploaded ZIP and live response.
+cp "$terrable_root/tests/integration/floci/api_gateway/updated-message.ts" "$terrable_state_dir/src/message.ts"
+run_terraform apply -auto-approve -input=false -no-color
+record_phase source_update
+terrable_updated_hash="$(run_aws lambda get-function-configuration \
+  --function-name "$terrable_function_name" --query CodeSha256 --output text)"
+if [[ "$terrable_updated_hash" == "$terrable_original_hash" || -z "$terrable_updated_hash" ]]; then
+  echo "Changing an imported TypeScript file did not update Lambda's code hash." >&2
+  exit 1
+fi
+run_bruno updated
+record_phase updated_verification
+check_plan updated
+record_phase updated_plan
 
 run_terraform destroy \
   -auto-approve \

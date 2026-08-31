@@ -188,10 +188,11 @@ run "normalizes_any_and_scopes_its_permission_to_the_root" {
   }
 }
 
-run "keeps_v2_creation_free_of_lambda_resources" {
+run "keeps_empty_v2_creation_free_of_lambda_resources" {
   command = apply
   variables {
     api_gateway_v1 = null
+    handlers       = {}
   }
   assert {
     condition = (
@@ -199,7 +200,7 @@ run "keeps_v2_creation_free_of_lambda_resources" {
       length(data.packager_bundle.handlers) == 0 && length(aws_lambda_function.handlers) == 0 &&
       length(aws_iam_role.handlers) == 0 && length(aws_cloudwatch_log_group.handlers) == 0
     )
-    error_message = "The existing V2-only slice must not package or create Lambda infrastructure."
+    error_message = "An empty V2 API must not package or create Lambda infrastructure."
   }
 }
 

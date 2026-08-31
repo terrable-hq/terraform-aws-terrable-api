@@ -36,6 +36,18 @@ module "subject" {
   source = "../../../.."
 
   api_name = "terrable-floci-test"
+
+  build_directory = "/state/build"
+  handlers = {
+    TestHandler = {
+      source = "/state/src/Echo.ts"
+      http = {
+        GET  = "/"
+        POST = "/"
+        PUT  = "/"
+      }
+    }
+  }
 }
 
 output "api_id" {
