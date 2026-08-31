@@ -10,8 +10,9 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Terraform and Floci
+  # Independent jobs run in parallel, each with its own runner and Docker engine.
+  terraform:
+    name: Terraform tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -19,13 +20,54 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Run all tests
-        run: make test-all
+      - name: Check formatting, validate, and test module contracts
+        run: make test-unit
 
-      - name: Preserve Bruno reports
+  integration:
+    name: Integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # Keep apply, HTTP checks, source update, plan checks and destroy together.
+      # The assertion's regression tests run separately in the harness job.
+      - name: Run deployed API lifecycle
+        run: ./scripts/test-floci.sh
+
+      - name: Preserve integration reports and plans
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bruno-results
+          name: integration-results
           path: .terrable/test-results/
           if-no-files-found: ignore
+
+  harness:
+    name: Test harness tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Test Bruno runner and response assertions
+        run: make test-bruno
+
+      - name: Test drift exemptions and rejection of unexpected changes
+        run: make test-floci-plan
+
+  provider-locks:
+    name: Provider lock checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Verify signed provider checksums for AMD64 and ARM64
+        run: make test-locks

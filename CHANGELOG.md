@@ -2,6 +2,7 @@
 
 ## 31/08/2026
 
+- Split CI into parallel Terraform tests, Integration tests, Test harness tests and Provider lock checks, with separate failure reporting and retained integration reports/plans. Keep `make test-all` as the complete local test command.
 - Keep stock Floci and confine its two known read-back exemptions to test assertions, with explicit explanations and regression coverage rejecting unrelated drift. Track restoring strictly empty plans in [#3](https://github.com/terrable-hq/terraform-aws-terrable-api/issues/3).
 - Document the verified Colima/Docker lifecycle and the separate, non-exempted Podman Lambda-update failure; no custom emulator image or production workaround is required.
 - Fix the containerized Terraform runner on macOS Bash when Docker needs no user-identity arguments.

@@ -146,7 +146,7 @@ make test-bruno
 # Deploy to Floci, inspect resources, run the Bruno collection, and tear it down
 make test-floci
 
-# Check provider locks and run all three suites (also used by CI)
+# Run all checks locally (CI runs the same checks in separate jobs)
 make test-all
 ```
 
@@ -155,6 +155,21 @@ Set the container engine explicitly when both are installed:
 ```shell
 TERRABLE_CONTAINER_ENGINE=podman make test-all
 ```
+
+### Continuous integration
+
+The `Test` workflow runs four independent jobs in parallel on pull requests and pushes to `main`:
+
+| Check | Coverage |
+| --- | --- |
+| Terraform tests | `make test-unit`: formatting, validation and module contract tests. |
+| Integration tests | `scripts/test-floci.sh`: deploy to stock Floci, AWS CLI inspection, Bruno requests, Lambda source update, plan assertions and destroy. |
+| Test harness tests | `make test-bruno` and `make test-floci-plan`: runner positive/negative cases and drift-exemption regression tests. |
+| Provider lock checks | `make test-locks`: verified provider checksums for Linux AMD64 and ARM64. |
+
+Each job has its own runner; none waits for another check to pass. The integration lifecycle itself remains sequential, and its Bruno reports and plan JSON are uploaded as `integration-results` even on failure. The integration job calls the lifecycle script directly because the harness job already runs the plan-checker regression tests. `make test-all` remains the complete local entry point.
+
+If branch protection requires the former `Terraform and Floci` check, replace that requirement with all four names above when adopting this workflow.
 
 ### Provider lock files
 
