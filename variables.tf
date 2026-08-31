@@ -93,6 +93,13 @@ variable "handlers" {
   }
 }
 
+variable "runtime" {
+  description = "AWS Lambda runtime identifier applied to every handler. AWS and the AWS provider determine which values are supported."
+  type        = string
+  default     = "nodejs22.x"
+  nullable    = false
+}
+
 variable "build_directory" {
   description = "Artifact output directory, absolute or relative to the root Terraform configuration. Preserve it between saved plan and apply."
   type        = string

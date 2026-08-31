@@ -169,6 +169,19 @@ run "supports_a_writable_custom_build_directory" {
   }
 }
 
+run "uses_the_caller_selected_lambda_runtime" {
+  command = plan
+  variables {
+    runtime = "nodejs20.x"
+  }
+  assert {
+    condition = alltrue([
+      for function in values(aws_lambda_function.handlers) : function.runtime == "nodejs20.x"
+    ])
+    error_message = "Every Lambda must use the caller-selected runtime."
+  }
+}
+
 run "normalizes_any_and_scopes_its_permission_to_the_root" {
   command = apply
   variables {
