@@ -182,6 +182,25 @@ run "uses_the_caller_selected_lambda_runtime" {
   }
 }
 
+run "creates_handler_log_groups_with_global_retention" {
+  command = plan
+  variables {
+    log_retention_days = 3
+  }
+
+  assert {
+    condition = (
+      length(aws_cloudwatch_log_group.handlers) == length(var.handlers) &&
+      alltrue([
+        for name in keys(var.handlers) :
+        aws_cloudwatch_log_group.handlers[name].name == "/aws/lambda/${var.api_name}-${name}" &&
+        aws_cloudwatch_log_group.handlers[name].retention_in_days == 3
+      ])
+    )
+    error_message = "Every handler must have a conventionally named log group using the module-wide retention period."
+  }
+}
+
 run "normalizes_any_and_scopes_its_permission_to_the_root" {
   command = apply
   variables {

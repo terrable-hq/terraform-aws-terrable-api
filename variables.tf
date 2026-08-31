@@ -106,3 +106,10 @@ variable "build_directory" {
   default     = ".terrable/build"
   nullable    = false
 }
+
+variable "log_retention_days" {
+  description = "CloudWatch Logs retention in days for every handler log group."
+  type        = number
+  default     = 14
+  nullable    = false
+}
