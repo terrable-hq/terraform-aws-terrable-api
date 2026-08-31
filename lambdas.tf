@@ -19,6 +19,7 @@ resource "aws_iam_role" "handlers" {
       Principal = { Service = "lambda.amazonaws.com" }
     }]
   })
+  tags = local.deployment_tags
 }
 
 resource "aws_cloudwatch_log_group" "handlers" {
@@ -26,6 +27,7 @@ resource "aws_cloudwatch_log_group" "handlers" {
 
   name              = "/aws/lambda/${var.api_name}-${each.key}"
   retention_in_days = 14
+  tags              = local.deployment_tags
 }
 
 resource "aws_iam_role_policy" "logs" {
@@ -54,6 +56,7 @@ resource "aws_lambda_function" "handlers" {
   handler          = "index.handler"
   memory_size      = 128
   timeout          = 3
+  tags             = local.deployment_tags
 
   # Log groups and permissions must exist before the function can be invoked.
   depends_on = [aws_iam_role_policy.logs]

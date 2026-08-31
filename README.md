@@ -50,6 +50,11 @@ module "example_api" {
   source = "../path/to/terrable"
 
   api_name = "example-api"
+
+  tags = {
+    Environment = "development"
+    Team        = "platform"
+  }
 }
 ```
 
@@ -114,6 +119,16 @@ The module uses [`terrable-hq/packager` 0.2.0](https://registry.terraform.io/pro
 - Each Lambda has its own execution role, log group (14-day retention), and permissions to write only its own logs. Application IAM, environment variables and runtime tuning are not exposed yet.
 - Function and role names are `${api_name}-${handler_name}`; keep the combined name within 64 characters using letters, digits, `_` and `-`.
 
+### Deployment grouping
+
+Each module instance creates one regional [AWS Resource Group](https://docs.aws.amazon.com/ARG/latest/userguide/resource-groups.html) for its deployment. Terrable applies `terrable:deployment = api_name` and any caller-supplied `tags` to every resource type that the AWS provider allows to be tagged. The Resource Group queries that tag across all resource types supported by AWS Resource Groups, giving the deployment one saved AWS view of its supported members.
+
+The group is named `terrable-<normalised-api-name>`: the API name is lowercased, unsupported characters become `-`, and the result is limited to AWS's 128-character group-name limit. Use an `api_name` that remains unique after normalisation within an AWS account and Region. `terrable:deployment` is reserved; set ordinary organizational tags through `tags` instead. The Resource Group itself receives those caller tags but is the container rather than a member of its own query.
+
+[AWS Resource Group membership support](https://docs.aws.amazon.com/ARG/latest/userguide/supported-resources.html) is narrower than AWS tagging support. API Gateway V1/V2 APIs, V1 stages, Lambda functions, and CloudWatch log groups currently appear as tag-query members. IAM roles and API Gateway V2 stages receive the shared tags but are not currently supported as members. API Gateway methods, routes, integrations and deployments, Lambda permissions, and inline IAM role policies cannot be tagged through the AWS provider, so remain associated through their tagged parent and Terraform state. The Resource Group is a discovery and operations view; Terraform state remains the lifecycle authority for every resource.
+
+Set `deployment_grouping_enabled = false` only for AWS-compatible environments that cannot implement Resource Groups or persist Terrable's required tag, such as the pinned Floci test emulator. Terrable then omits `terrable:deployment` and the Resource Group, while ordinary caller `tags` remain active; `resource_group_name` and `resource_group_arn` are `null`.
+
 Inputs:
 
 | Name | Type | Required | Description |
@@ -122,6 +137,8 @@ Inputs:
 | `api_gateway_v1` | `object({})` | No | Selects an API Gateway V1 REST API when set. |
 | `handlers` | `map(object)` | No | Handler sources and HTTP method-to-root-path mappings. Bundled and deployed for V1 or V2. |
 | `build_directory` | `string` | No | Artifact directory; defaults to `.terrable/build`. |
+| `tags` | `map(string)` | No | Tags added to every taggable deployment resource. `terrable:deployment` is reserved and added automatically. |
+| `deployment_grouping_enabled` | `bool` | No | Add Terrable's deployment tag and create the AWS Resource Group; defaults to `true`. Disable only for unsupported emulators. |
 
 Outputs:
 
@@ -130,6 +147,8 @@ Outputs:
 | `api_id` | API Gateway API ID. |
 | `api_endpoint` | V1 `default` stage URL, or the V2 API endpoint. `null` for V1 without routes; V2 retains its endpoint but is not callable without routes. |
 | `execution_arn` | API Gateway execution ARN. |
+| `resource_group_name` | Name of the deployment's AWS Resource Group. |
+| `resource_group_arn` | ARN of the deployment's AWS Resource Group. |
 
 Selecting V1 replaces the V2 API rather than upgrading it in place; review the plan before switching an existing deployment. Existing empty V2 APIs keep their identity and outputs. V2 handler declarations that were previously ignored now create Lambda resources and routes; review that plan when upgrading.
 

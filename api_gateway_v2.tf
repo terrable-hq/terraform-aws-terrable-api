@@ -39,6 +39,7 @@ resource "aws_apigatewayv2_stage" "this" {
   api_id      = aws_apigatewayv2_api.this[0].id
   name        = "$default"
   auto_deploy = true
+  tags        = local.deployment_tags
 
   # Publish only after routes and invoke permissions exist.
   depends_on = [aws_apigatewayv2_route.routes, aws_lambda_permission.v2_routes]

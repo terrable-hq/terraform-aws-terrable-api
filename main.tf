@@ -1,4 +1,9 @@
 locals {
+  deployment_tag_key = "terrable:deployment"
+  deployment_tags = var.deployment_grouping_enabled ? merge(var.tags, {
+    (local.deployment_tag_key) = var.api_name
+  }) : var.tags
+
   http_routes = {
     for route in flatten([
       for name, handler in var.handlers : [
@@ -25,12 +30,14 @@ resource "aws_apigatewayv2_api" "this" {
 
   name          = var.api_name
   protocol_type = "HTTP"
+  tags          = local.deployment_tags
 }
 
 resource "aws_api_gateway_rest_api" "this" {
   count = var.api_gateway_v1 != null ? 1 : 0
 
   name = var.api_name
+  tags = local.deployment_tags
 
   endpoint_configuration {
     types = ["REGIONAL"]
@@ -94,6 +101,7 @@ resource "aws_api_gateway_stage" "this" {
   rest_api_id   = aws_api_gateway_rest_api.this[0].id
   deployment_id = aws_api_gateway_deployment.this[0].id
   stage_name    = "default"
+  tags          = local.deployment_tags
 }
 
 resource "aws_api_gateway_method" "routes" {

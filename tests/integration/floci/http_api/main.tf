@@ -37,6 +37,9 @@ module "subject" {
 
   api_name = "terrable-floci-test"
 
+  # Floci does not implement Resource Groups or persist all service tags.
+  deployment_grouping_enabled = false
+
   build_directory = "/state/build"
   handlers = {
     TestHandler = {
