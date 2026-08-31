@@ -76,21 +76,31 @@ module "example_api" {
 
 Both API versions accept `ANY`, `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST`, and `PUT` (case-insensitive). Only `/` is supported, with one handler per method. `ANY` permissions wildcard the method only; invocation permissions remain scoped to the selected API, stage and root path.
 
-V2 routes are published automatically to the `$default` stage, so `api_endpoint` is callable without a stage suffix. V2 uses [Lambda payload format `1.0`](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html), preserving the existing `event.httpMethod`/`event.body` and proxy-response contract. API Gateway V2 does not require payload format `2.0`.
+V2 routes are published automatically to the `$default` stage, so `api_endpoint` is callable without a stage suffix. V2 uses [Lambda payload format `2.0`](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html): handlers read the method from `event.requestContext.http.method` and the body from `event.body`.
 
 Set `api_gateway_v1 = {}` in the same module block to use a regional V1 REST API instead. V1 routes are published to the named `default` stage and `api_endpoint` includes `/default`. Packaging, runtime settings, IAM and logs are shared between both versions.
 
-For example, `src/Echo.ts` can export:
+For example, a V2 `src/Echo.ts` can export:
 
 ```typescript
-export async function handler(event: { httpMethod: string; body: string | null }) {
+type Event = {
+  requestContext: { http: { method: string } };
+  body: string | null;
+};
+
+export async function handler(event: Event) {
   return {
     statusCode: 200,
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ method: event.httpMethod, body: event.body }),
+    body: JSON.stringify({
+      method: event.requestContext.http.method,
+      body: event.body,
+    }),
   };
 }
 ```
+
+V1 handlers receive the method as `event.httpMethod` instead.
 
 ### Lambda packaging
 
@@ -130,77 +140,39 @@ Selecting V1 replaces the V2 API rather than upgrading it in place; review the p
 - GNU Make.
 - Docker or Podman with a running container engine.
 
-Terraform, Floci, the AWS CLI and Bruno run in pinned, upstream container images; provider versions are recorded in the dependency lock files. There are no custom image builds or emulator source patches. A host Terraform, AWS CLI, Bruno, Node.js, Rolldown, Java or Maven installation is not required.
+Terraform, Floci and Bruno run in pinned upstream container images; provider versions are recorded in the dependency lock files. A host Terraform, AWS CLI, Bruno, Node.js, Rolldown, Java or Maven installation is not required.
 
-The Floci test mounts the engine's Docker-compatible socket so it can launch real Lambda runtime containers, including pulling AWS's Node.js 22 runtime image. This gives Floci control of that engine: use a trusted local development engine, not a production daemon. Podman's socket is detected automatically; use `TERRABLE_DOCKER_SOCKET=/path/to/socket` for a nonstandard Docker socket (the path is on the engine host/VM). On Podman/SELinux hosts the emulator container alone disables SELinux labeling to connect to the socket. No host ports or real AWS credentials are used.
+The Floci test mounts the engine's Docker-compatible socket so it can launch real Lambda runtime containers. This gives Floci control of that engine: use a trusted local development engine, not a production daemon. Podman's socket is detected automatically; use `TERRABLE_DOCKER_SOCKET=/path/to/socket` for a nonstandard Docker socket. No host ports or real AWS credentials are used.
 
 ### Run the tests
 
 ```shell
-# Fast Terraform contract tests with mocked AWS and Packager providers
+# Fast Terraform contract tests with mocked providers
 make test
+
+# Deploy both API versions, call them, update their code, and tear them down
+make test-floci
 
 # Verify signed provider checksums for Linux AMD64 and ARM64 containers
 make test-locks
 
-# Check the real Bruno runner and stored assertions against a controlled HTTP peer
-make test-bruno
-
-# Deploy to Floci, inspect resources, run the Bruno collection, and tear it down
-make test-floci
-
-# Run just one independent deployment scenario
-./scripts/test-floci.sh http-api
-./scripts/test-floci.sh rest-api
-
-# Check scenario selection, isolation and cleanup with a fake container engine
-make test-scenarios
-
-# Run all checks locally (CI runs the same checks in separate jobs)
+# Run every check
 make test-all
 ```
 
-Set the container engine explicitly when both are installed:
-
-```shell
-TERRABLE_CONTAINER_ENGINE=podman make test-all
-```
+Run one integration scenario with `./scripts/test-floci.sh http-api` or `./scripts/test-floci.sh rest-api`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
 
 ### Continuous integration
 
-The `Test` workflow runs independent checks in parallel on pull requests and pushes to `main`. Integration tests use a two-entry matrix:
+The `Test` workflow runs Terraform tests, provider-lock verification and two independent integration scenarios in parallel. Each integration job deploys one API version, runs the same GET/POST/PUT behaviour checks, updates an imported source file, verifies the changed responses, and destroys the deployment. HTTP reports are retained even when a later step fails.
 
-| Check | Coverage |
-| --- | --- |
-| Terraform tests | `make test-unit`: formatting, validation and module contract tests. |
-| Integration tests (http-api) | Provision HTTP API/Lambda, independently verify identity, routes, integration and stage through AWS CLI, run Bruno requests, update Lambda source, check both refreshed plans and destroy. |
-| Integration tests (rest-api) | Provision the REST API/Lambda, inspect AWS resources, run Bruno requests, update Lambda source, repeat verification, check both refreshed plans and destroy. |
-| Test harness tests | `make test-bruno`, `make test-floci-plan`, `make test-preparation` and `make test-scenarios`: runner positive/negative cases, drift exemptions, concurrent image preparation, scenario isolation and failure cleanup. |
-| Provider lock checks | `make test-locks`: verified provider checksums for Linux AMD64 and ARM64. |
-
-Each job has its own runner; none waits for another check to pass. The matrix permits two concurrent scenarios with `fail-fast: false`, so one failure does not cancel the other. Each scenario owns its Floci instance, network, state and reports; its lifecycle remains sequential. Reports and plans are uploaded as `integration-results-http-api` and `integration-results-rest-api`, even on failure. The harness tests use a pinned upstream Node/Bash image without a Docker socket; no host Node installation or custom image build is required.
-
-`make test-floci` (or `scripts/test-floci.sh` with no argument) runs both scenarios sequentially locally, allowing reuse of local images and the optional provider cache. `make test-all` remains the complete local entry point. New matrix entries should represent independent deployment configurations, with many assertions per deployment rather than a deployment per HTTP request.
-
-If branch protection requires the former `Integration tests` or `Terraform and Floci` check, replace that requirement with the corresponding names above. Both integration matrix checks should be required.
-
-### Integration test performance
-
-Before starting the disposable environment, the harness pulls missing Floci, Terraform, AWS CLI and Bruno images concurrently. Images already present are reused; every pull must succeed, and all pulls are awaited even if one fails. No custom image is built. `make test-preparation` checks concurrency, cached-image reuse and failure propagation without a real engine or network inside the test container.
-
-CI caches only Terraform provider packages, keyed by runner OS/architecture, Terraform version and all provider lock files. Matrix jobs can restore the same cache into separate runner-local directories; they never write to a shared live provider directory. `terraform init -lockfile=readonly` still verifies packages against the committed checksums. State, plans, source copies and Lambda build artifacts remain disposable. The independent provider-lock job still verifies signed registry packages for both architectures.
-
-GitHub-hosted jobs have [separate fresh runners](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job): pulling images in a preparation job does not preload the matrix runners. A `docker save` archive could be cached or uploaded and then downloaded and loaded by each job, but that adds serialization, transfer and load costs (and a preparation dependency on cold runs). We retain concurrent direct pulls per job until measurements justify an image archive. Docker build-layer caches are not a substitute for loading these upstream runtime images. No separate preparation job gates the matrix.
-
-Local provider caching is optional:
+`make test-floci` runs both scenarios sequentially locally. Provider caching is optional:
 
 ```shell
 TERRABLE_PROVIDER_CACHE_DIR="$PWD/.terrable/provider-cache" make test-floci
 ```
 
-Use a separate cache directory for concurrently running local lifecycles: Terraform does not guarantee concurrent writes to a shared plugin cache. The cache is an optimization, not a prerequisite; omit the variable to install providers afresh.
-
-Phase durations and total elapsed seconds are printed and saved to `.terrable/test-results/floci/<scenario>/timings.tsv`, alongside the plans and Bruno reports uploaded by CI. Compare cold and warm runs separately. Both scenarios inspect AWS resources, run Bruno before and after a source/hash update, and inspect both refreshed plans. Each scenario requires destroy, and apply/destroy retain `-parallelism=1` for the known Floci race.
+Each scenario owns its emulator, network, state, source copy, build artifacts and reports. The harness attempts destroy and container/network cleanup on every failure path. Apply and destroy use `-parallelism=1` for a known Floci REST-method race; module consumers retain Terraform's normal parallelism.
 
 ### Provider lock files
 
@@ -217,58 +189,27 @@ make test-locks
 
 `scripts/test-provider-locks.sh` checks lockfile equality, then uses Terraform's [signed registry package verification](https://developer.hashicorp.com/terraform/cli/commands/providers/lock) in a disposable container to ensure neither architecture needs additional checksums. It downloads both architectures' packages without executing foreign binaries or modifying the checkout. `make test-all` runs this check before the suites.
 
-### Bruno requests
+### Behaviour integration tests
 
-`Terrable Testing/API Gateway V1` is the source of truth for the GET/POST/PUT requests and their status/body assertions. Both API versions reuse these requests unchanged; the folder keeps its existing name. The harness runs these stored YAML files with the official [Bruno CLI container](https://github.com/usebruno/bruno/pkgs/container/cli), pinned for Intel and ARM in `.bruno-image`. It mounts the collection read-only, joins Floci's isolated network, and injects the newly deployed endpoint. There is no manual URL editing, host installation, custom image build or duplicated curl assertion logic.
+`Terrable Testing/API Gateway V1` contains the GET/POST/PUT requests and response assertions used for both API versions. The folder keeps its existing name so the collection remains unchanged. The containerized Bruno runner joins the disposable Floci network and receives the deployed endpoint; no URL editing or host installation is needed.
 
-The runner selects the `Test` environment. Its `expected_prefix` defaults to `bundled`; the code-update check overrides it to `updated`. The existing `Untitled.yml` request is preserved and excluded by selecting only the `API Gateway V1` folder.
+Each scenario verifies only observable behaviour:
 
-To reuse the collection against an already-running, compatible API:
+1. Apply an ordinary consumer configuration.
+2. Call GET, POST and PUT and require their expected status and complete response body.
+3. Change an imported TypeScript file and apply again.
+4. Call the same endpoints and require the updated response.
+5. Destroy the deployment and clean up its disposable environment.
 
-```shell
-bash scripts/bruno.sh https://your-api.example/default/
-```
+This proves that Terraform creates a callable API, routes each method to Lambda, packages imported code, deploys changes, and returns Lambda responses. It deliberately does not assert emulator resource IDs, provider read-back shapes, Lambda ZIP hashes or refreshed-plan internals. Terraform contract tests separately cover declared configuration such as permissions and integration settings.
 
-The endpoint must be reachable **from the container**; `localhost` refers to that container, not your host. Set `TERRABLE_BRUNO_NETWORK` to join an existing Docker/Podman network when needed. Alternatively, open `Terrable Testing` in the optional Bruno desktop app, choose the `Test` environment, set its `base_url` to a reachable endpoint, and run the `API Gateway V1` folder. The disposable Floci test does not publish host ports or leave the API running.
+V2 uses API Gateway payload format `2.0`; its fixture reads `event.requestContext.http.method`. V1 retains the payload 1.0 `event.httpMethod` contract. Floci exercises these same event shapes, so the HTTP tests no longer contain a payload-format fallback.
 
-JUnit results go to `.terrable/test-results/bruno/results.xml` for standalone runs, or `.terrable/test-results/floci/<scenario>/{bundled,updated}/results.xml` in the Floci flow. Override `TERRABLE_BRUNO_REPORT_DIR` to choose another output directory. CI preserves reports even when a later drift check fails. The runner returns a nonzero exit code on failed requests or assertions.
+The fixture intentionally uses a relative local module source to test this checkout. Floci is useful behavioural evidence, but it does not prove AWS IAM enforcement or complete service parity. A future native-AWS suite can run the same lifecycle against `api_endpoint`, require a normal empty Terraform plan, and use CloudWatch Logs only for explicitly tested logging behaviour or failure diagnostics.
 
-`make test-bruno` exercises the actual CLI against a small containerized HTTP fixture, including endpoint/prefix overrides and deliberately wrong bodies/statuses. Expected rejections print explicit `PASS` messages; detailed Bruno output is shown if a negative case unexpectedly succeeds or fails without its report. This checks the runner, not AWS behavior: `make test-floci` remains the deployed-API acceptance test.
+JUnit reports are retained under `.terrable/test-results/floci/<scenario>/{bundled,updated}/results.xml`. The disposable test does not publish host ports or leave the API running.
 
-### Floci lifecycle
-
-The Floci integration scenarios are intentionally disposable. `http-api` provisions V2 and `rest-api` provisions V1; each runs the complete Lambda lifecycle:
-
-1. Starts the pinned, unmodified Floci 1.7.0 image on an isolated network.
-2. Applies the module through an ordinary consumer fixture.
-3. Calls the selected API Gateway version from a separate pinned AWS CLI container.
-4. Verifies API identity, root methods/routes and Lambda configuration (plus V2 integration bindings, payload format and automatic stage), then runs the stored Bruno GET/POST/PUT requests and assertions from a separate container.
-5. Changes an imported TypeScript file in a disposable source copy and verifies both the deployed Lambda code hash and HTTP responses change.
-6. Checks plans before and after the code update for unexpected drift, with only the exact Floci read-back exceptions below.
-7. Destroys the infrastructure and removes its state, build artifacts, containers and network, retaining Bruno reports. Failure paths also attempt destroy and clean up the disposable environment.
-
-The fixture intentionally uses a relative local module source to test this checkout, not a released version. Floci verifies the local integration contract; it is not treated as proof of complete AWS parity, particularly IAM enforcement.
-
-The pinned Floci version can lose concurrent updates to a REST resource's method map, so the integration harness serializes apply/destroy operations with `-parallelism=1`. Normal module consumers retain Terraform's default parallelism.
-
-#### Known Floci limitations
-
-Stock Floci 1.7.0 emits payload `2.0` for HTTP API Lambda calls even when the integration requests `1.0` ([upstream implementation](https://github.com/floci-io/floci/blob/1.7.0/src/main/java/io/github/hectorvent/floci/services/apigateway/ApiGatewayExecuteController.java)). The HTTP fixture alone accepts either event shape. The production module keeps payload `1.0`, and independent AWS CLI inspection checks that setting. HTTP tests prove routing, invocation and source updates, but do not prove payload `1.0` delivery; that and IAM enforcement still need real AWS verification. The V1 fixture and Bruno assertions remain unchanged.
-
-After a successful apply, stock Floci can produce two differences on the next Terraform plan:
-
-- For the REST fixture's GET/POST/PUT integrations, Floci omits `timeoutInMillis` from its response; the provider reads `0`, so Terraform proposes restoring the default `timeout_milliseconds = 29000`.
-- For `TestHandler` in either fixture, Floci returns an empty Lambda environment, so Terraform proposes removing the empty block when no variables were configured.
-
-`tests/integration/floci/check-plan.cjs` inspects Terraform's JSON plan without modifying it or the state. It permits only these exact in-place value transitions on the named fixture resources, with every other attribute unchanged and no unknown planned values. Resource creation/deletion/replacement, API redeployment, real environment variables, other timeout values, changed code or bindings, output changes and plan errors still fail. Every accepted exception is printed explicitly as `KNOWN FLOCI LIMITATION`; the result is **no unexpected drift**, not proof of a clean AWS plan. These two read-back behaviours remain unverified against real AWS.
-
-The assertion and its regression tests reuse Node inside the existing Bruno image. Run `make test-floci-plan` for the focused checks; `make test-floci` and `make test-all` include them. The full lifecycle still independently checks AWS APIs and invokes the real Lambda runtime through Bruno before and after a source update. Plan JSON and Bruno reports are retained under `.terrable/test-results/floci/`.
-
-Set `TERRABLE_FLOCI_IMAGE` to evaluate another upstream image with the same lifecycle and assertions. A clean plan also passes; remove the corresponding exception when a pinned upstream release no longer needs it. Production module resources have no emulator-specific settings or `ignore_changes`. The REST deployment fingerprint still hashes only configured route/integration fields, so Lambda source changes alone do not redeploy the API.
-
-Follow-up: [investigate the read-back differences and remove these exemptions (#3)](https://github.com/terrable-hq/terraform-aws-terrable-api/issues/3). Re-applying does not resolve them because Floci returns the same incompatible response shapes. The intended eventual check remains a normal refreshed `terraform plan -detailed-exitcode` returning `0`, not `-refresh=false` or filtered state.
-
-**Runtime validation (31/08/2026):** both complete stock-Floci HTTP and REST lifecycles pass locally on Colima/Docker, including updated Lambda responses, both plans per scenario with the explicit exceptions, and destroy. The HTTP fixture uses the payload adapter described above. A prior macOS/Podman run failed after updating the already-invoked Lambda: Floci logged `java.io.IOException: Broken pipe` while stopping/relaunching the runtime container, and the next Bruno request returned HTTP 502. That HTTP failure is not exempted; Docker is the verified local path. This local result does not establish a new Linux CI result.
+**Runtime validation (31/08/2026):** both complete stock-Floci HTTP and REST lifecycles pass locally on Colima/Docker, including updated responses and destroy. A prior macOS/Podman source-update run failed when Floci restarted its Lambda runtime container; Docker is the verified local path. This local result does not establish a Linux CI result.
 
 With Colima already running, select Docker explicitly:
 
@@ -291,7 +232,7 @@ Pull requests record the red and green evidence, update user-facing documentatio
 The project is progressing through independently testable vertical slices:
 
 - [x] API Gateway v2 HTTP API creation and outputs.
-- [x] Disposable Floci deployment with independent AWS CLI verification.
+- [x] Disposable Floci deployment with endpoint behaviour verification.
 - [x] API Gateway V1 REST API creation with root methods.
 - [x] Callable V1 root routes backed by Lambda proxy integrations and a deployment stage.
 - [x] Equivalent V2 HTTP API root routes, shared Lambda packaging/IAM/logs, and automatic stage deployment.

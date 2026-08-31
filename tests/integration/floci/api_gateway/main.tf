@@ -51,6 +51,6 @@ module "subject_v1" {
   }
 }
 
-output "v1_api_id" {
+output "api_id" {
   value = module.subject_v1.api_id
 }

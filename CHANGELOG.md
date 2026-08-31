@@ -2,14 +2,11 @@
 
 ## 31/08/2026
 
-- Make V2 HTTP APIs callable with the same bundled root handlers, per-handler IAM/logs and scoped Lambda permissions as V1. Publish routes automatically at the existing endpoint using payload format 1.0; retain empty-API behavior and validate root paths for both versions. Previously ignored V2 handlers now deploy resources.
-- Extend V2 Floci acceptance to inspect routes, integrations and stages, invoke the existing Bruno requests, and verify source updates and refreshed plans. Document the emulator payload limitation separately from production behavior.
-- Run HTTP API provisioning and the complete REST API/Lambda lifecycle in separate parallel CI matrix jobs, with isolated state/emulators, scenario-specific reports and failure-path regression tests. Keep both scenarios in the default local test command and document why image pulls remain local to each runner.
-- Prepare missing integration-test images concurrently and cache verified provider packages in CI (optional locally), without caching test state or relaxing lifecycle assertions. Add preparation failure-path tests and retained per-phase timing reports to guide further performance work.
-- Split CI into parallel Terraform tests, Integration tests, Test harness tests and Provider lock checks, with separate failure reporting and retained integration reports/plans. Keep `make test-all` as the complete local test command.
-- Keep stock Floci and confine its two known read-back exemptions to test assertions, with explicit explanations and regression coverage rejecting unrelated drift. Track restoring strictly empty plans in [#3](https://github.com/terrable-hq/terraform-aws-terrable-api/issues/3).
-- Document the verified Colima/Docker lifecycle and the separate, non-exempted Podman Lambda-update failure; no custom emulator image or production workaround is required.
-- Fix the containerized Terraform runner on macOS Bash when Docker needs no user-identity arguments.
+- Make V2 HTTP APIs callable with bundled root handlers, per-handler IAM/logs, scoped Lambda permissions and automatic `$default` stage deployment. V2 uses its native payload 2.0 event contract; V1 behaviour and empty V2 APIs are preserved.
+- Verify both API versions through the same consumer-visible lifecycle: deploy, call GET/POST/PUT, update imported source, require updated responses, and destroy. Remove resource-shape assertions, plan exceptions and tests of the test harness.
+- Run HTTP and REST integration scenarios independently in CI, retain their Bruno reports, and keep `make test-all` as the complete local check.
+- Cache verified provider packages in CI and retain signed provider-lock coverage for Linux AMD64 and ARM64.
+- Document the verified Colima/Docker lifecycle and the separate Podman Lambda-restart failure.
 
 ## 30/08/2026
 

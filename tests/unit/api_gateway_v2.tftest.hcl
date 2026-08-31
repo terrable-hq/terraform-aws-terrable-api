@@ -133,13 +133,13 @@ run "connects_root_routes_to_the_correct_handlers" {
       aws_apigatewayv2_integration.handlers[name].integration_type == "AWS_PROXY" &&
       aws_apigatewayv2_integration.handlers[name].integration_method == "POST" &&
       aws_apigatewayv2_integration.handlers[name].integration_uri == aws_lambda_function.handlers[name].invoke_arn &&
-      aws_apigatewayv2_integration.handlers[name].payload_format_version == "1.0" &&
+      aws_apigatewayv2_integration.handlers[name].payload_format_version == "2.0" &&
       aws_lambda_permission.v2_routes[route].function_name == aws_lambda_function.handlers[name].function_name &&
       aws_lambda_permission.v2_routes[route].principal == "apigateway.amazonaws.com" &&
       aws_lambda_permission.v2_routes[route].action == "lambda:InvokeFunction" &&
       aws_lambda_permission.v2_routes[route].source_arn == "arn:aws:execute-api:us-east-1:123456789012:http-api/$default/${split(" ", route)[0]}/"
     ])
-    error_message = "V2 root routes must use the correct Lambda, V1-compatible payload and stage/method/root-scoped permission."
+    error_message = "V2 root routes must use the correct Lambda, native payload and stage/method/root-scoped permission."
   }
 
   assert {
