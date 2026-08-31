@@ -83,7 +83,37 @@ Both API versions accept `ANY`, `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `PO
 
 V2 routes are published automatically to the `$default` stage, so `api_endpoint` is callable without a stage suffix. V2 uses [Lambda payload format `2.0`](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html): handlers read the method from `event.requestContext.http.method` and the body from `event.body`.
 
-Set `api_gateway_v1 = {}` in the same module block to use a regional V1 REST API instead. V1 routes are published to the named `default` stage and `api_endpoint` includes `/default`. Packaging, runtime settings, IAM and logs are shared between both versions.
+Set `api_gateway_v1 = {}` in the same module block to use a Regional V1 REST API instead. V1 routes are published to the named `default` stage and `api_endpoint` includes `/default`. Packaging, runtime settings, IAM and logs are shared between both versions.
+
+V1 REST APIs support `REGIONAL`, `EDGE`, and `PRIVATE` endpoints. `REGIONAL` remains the default; select an edge-optimized public endpoint explicitly:
+
+```hcl
+module "api" {
+  source = "../path/to/terrable"
+
+  api_name = "example"
+  api_gateway_v1 = {
+    endpoint_type = "EDGE"
+  }
+}
+```
+
+A private REST API must associate at least one existing execute-api interface VPC endpoint and carry a valid API Gateway resource policy. Terrable accepts both as caller-owned inputs and forces the AWS-required dual-stack address type; it does not create network resources or invent access policy:
+
+```hcl
+module "api" {
+  source = "../path/to/terrable"
+
+  api_name = "internal-example"
+  api_gateway_v1 = {
+    endpoint_type    = "PRIVATE"
+    vpc_endpoint_ids = [aws_vpc_endpoint.execute_api.id]
+    resource_policy  = data.aws_iam_policy_document.private_api.json
+  }
+}
+```
+
+Public V1 APIs must not set `vpc_endpoint_ids`. V2 HTTP APIs are always Regional in AWS and therefore have no endpoint-type setting. Endpoint-type updates are visible Terraform changes; AWS supports edge-optimized to Regional or private, Regional to edge-optimized or private, and private to Regional, but not private directly to edge-optimized. Review endpoint migrations before applying them.
 
 For example, a V2 `src/Echo.ts` can export:
 
@@ -134,7 +164,7 @@ Inputs:
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
 | `api_name` | `string` | Yes | Name of the selected API Gateway API. |
-| `api_gateway_v1` | `object({})` | No | Selects an API Gateway V1 REST API when set. |
+| `api_gateway_v1` | `object({ endpoint_type?, vpc_endpoint_ids?, resource_policy? })` | No | Selects a V1 REST API. Defaults to `REGIONAL`; also supports `EDGE` and `PRIVATE`. Private APIs require endpoint IDs and a JSON resource policy. |
 | `handlers` | `map(object)` | No | Handler sources and HTTP method-to-root-path mappings. Bundled and deployed for V1 or V2. |
 | `build_directory` | `string` | No | Artifact directory; defaults to `.terrable/build`. |
 | `tags` | `map(string)` | No | Tags added to every taggable deployment resource. `terrable:deployment` is reserved and added automatically. |
@@ -159,7 +189,7 @@ Selecting V1 replaces the V2 API rather than upgrading it in place; review the p
 - GNU Make.
 - Docker or Podman with a running container engine.
 
-Terraform, Floci and Bruno run in pinned upstream container images; provider versions are recorded in the dependency lock files. A host Terraform, AWS CLI, Bruno, Node.js, Rolldown, Java or Maven installation is not required.
+Terraform, Floci, the AWS CLI and Bruno run in pinned upstream container images; provider versions are recorded in the dependency lock files. A host Terraform, AWS CLI, Bruno, Node.js, Rolldown, Java or Maven installation is not required.
 
 The Floci test mounts the engine's Docker-compatible socket so it can launch real Lambda runtime containers. This gives Floci control of that engine: use a trusted local development engine, not a production daemon. Podman's socket is detected automatically; use `TERRABLE_DOCKER_SOCKET=/path/to/socket` for a nonstandard Docker socket. No host ports or real AWS credentials are used.
 
@@ -179,13 +209,13 @@ make test-locks
 make test-all
 ```
 
-Run one integration scenario with `./scripts/test-floci.sh http-api` or `./scripts/test-floci.sh rest-api`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+Run one integration scenario with `./scripts/test-floci.sh http-api`, `./scripts/test-floci.sh rest-api`, or `./scripts/test-floci.sh rest-api-edge`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
 
 ### Continuous integration
 
-The `Test` workflow runs Terraform tests, provider-lock verification and two independent integration scenarios in parallel. Each integration job deploys one API version, runs the same GET/POST/PUT behaviour checks, updates an imported source file, verifies the changed responses, and destroys the deployment. HTTP reports are retained even when a later step fails.
+The `Test` workflow runs Terraform tests, provider-lock verification and a three-scenario integration matrix: V2 HTTP, V1 Regional, and V1 edge-optimized. Each integration job deploys its API, inspects it through an independent AWS CLI container, runs the same GET/POST/PUT behaviour checks, updates an imported source file, verifies the changed responses, and destroys the deployment. HTTP reports are retained even when a later step fails.
 
-`make test-floci` runs both scenarios sequentially locally. Provider caching is optional:
+`make test-floci` runs all three scenarios sequentially locally. Provider caching is optional:
 
 ```shell
 TERRABLE_PROVIDER_CACHE_DIR="$PWD/.terrable/provider-cache" make test-floci
@@ -212,19 +242,20 @@ make test-locks
 
 `Terrable Testing/API Gateway V1` contains the GET/POST/PUT requests and response assertions used for both API versions. The folder keeps its existing name so the collection remains unchanged. The containerized Bruno runner joins the disposable Floci network and receives the deployed endpoint; no URL editing or host installation is needed.
 
-Each scenario verifies only observable behaviour:
+Each scenario verifies the control-plane and observable behaviour:
 
 1. Apply an ordinary consumer configuration.
-2. Call GET, POST and PUT and require their expected status and complete response body.
-3. Change an imported TypeScript file and apply again.
-4. Call the same endpoints and require the updated response.
-5. Destroy the deployment and clean up its disposable environment.
+2. Read the API through a separate AWS CLI container and verify its identity and API/protocol type; the V1 scenarios require their selected `REGIONAL` or `EDGE` configuration.
+3. Call GET, POST and PUT and require their expected status and complete response body.
+4. Change an imported TypeScript file and apply again.
+5. Call the same endpoints and require the updated response.
+6. Destroy the deployment and clean up its disposable environment.
 
-This proves that Terraform creates a callable API, routes each method to Lambda, packages imported code, deploys changes, and returns Lambda responses. It deliberately does not assert emulator resource IDs, provider read-back shapes, Lambda ZIP hashes or refreshed-plan internals. Terraform contract tests separately cover declared configuration such as permissions and integration settings.
+This proves that Terraform creates both public V1 endpoint types and the V2 API as callable APIs, routes each method to Lambda, packages imported code, deploys changes, and returns Lambda responses. It deliberately does not assert emulator resource IDs, Lambda ZIP hashes or refreshed-plan internals. Terraform contract tests separately cover private V1 configuration, validation, permissions and integration configuration.
 
 V2 uses API Gateway payload format `2.0`; its fixture reads `event.requestContext.http.method`. V1 retains the payload 1.0 `event.httpMethod` contract. Floci exercises these same event shapes, so the HTTP tests no longer contain a payload-format fallback.
 
-The fixture intentionally uses a relative local module source to test this checkout. Floci is useful behavioural evidence, but it does not prove AWS IAM enforcement or complete service parity. A future native-AWS suite can run the same lifecycle against `api_endpoint`, require a normal empty Terraform plan, and use CloudWatch Logs only for explicitly tested logging behaviour or failure diagnostics.
+The fixture intentionally uses a relative local module source to test this checkout. Floci is useful behavioural evidence, but it does not prove AWS IAM enforcement, edge-optimized routing, private VPC reachability or complete service parity. Private endpoint invocation and public endpoint migration/no-drift checks require a native-AWS environment; a future suite can run those lifecycles against `api_endpoint`, require a normal empty Terraform plan, and use CloudWatch Logs only for explicitly tested logging behaviour or failure diagnostics.
 
 JUnit reports are retained under `.terrable/test-results/floci/<scenario>/{bundled,updated}/results.xml`. The disposable test does not publish host ports or leave the API running.
 

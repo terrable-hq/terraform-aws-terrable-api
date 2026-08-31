@@ -32,11 +32,18 @@ provider "aws" {
   }
 }
 
+variable "endpoint_type" {
+  type    = string
+  default = "REGIONAL"
+}
+
 module "subject_v1" {
   source = "../../../.."
 
-  api_name        = "terrable-floci-v1-test"
-  api_gateway_v1  = {}
+  api_name = "terrable-floci-v1-test"
+  api_gateway_v1 = {
+    endpoint_type = var.endpoint_type
+  }
   build_directory = "/state/build"
 
   # Floci does not implement Resource Groups or persist all service tags.

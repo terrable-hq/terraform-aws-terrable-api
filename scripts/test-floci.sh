@@ -5,7 +5,7 @@ set -euo pipefail
 terrable_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ $# -gt 1 ]]; then
-  echo "Usage: $0 [all|http-api|rest-api]" >&2
+  echo "Usage: $0 [all|http-api|rest-api|rest-api-edge]" >&2
   exit 2
 fi
 terrable_scenario="${1:-all}"
@@ -14,10 +14,12 @@ case "$terrable_scenario" in
     # Local default retains all coverage. CI runs these in isolated matrix jobs.
     # Sequential local execution also permits one optional provider cache.
     bash "$0" http-api
-    exec bash "$0" rest-api
+    bash "$0" rest-api
+    exec bash "$0" rest-api-edge
     ;;
   http-api) terrable_fixture=http_api ;;
-  rest-api) terrable_fixture=api_gateway ;;
+  rest-api) terrable_fixture=api_gateway; terrable_endpoint_type=REGIONAL ;;
+  rest-api-edge) terrable_fixture=api_gateway; terrable_endpoint_type=EDGE ;;
   *) echo "Unknown integration scenario: $terrable_scenario" >&2; exit 2 ;;
 esac
 echo "Running integration scenario: $terrable_scenario"
@@ -37,6 +39,7 @@ terrable_engine_name="$(basename "$terrable_engine")"
 terrable_terraform_version="$(tr -d '[:space:]' < "$terrable_root/.terraform-version")"
 terrable_terraform_image="docker.io/hashicorp/terraform:${terrable_terraform_version}"
 terrable_floci_image="${TERRABLE_FLOCI_IMAGE:-docker.io/floci/floci:1.7.0@sha256:bec9b9f749322444a57fb0f00d3e007ffd49015162361aab84ccecd9b4f5f8ed}"
+terrable_aws_cli_image="public.ecr.aws/aws-cli/aws-cli:2.36.14@sha256:72180b996fad939e764434d9a69a9512ed699a061cd5db198feeb2e9533fd750"
 terrable_bruno_image="$(tr -d '[:space:]' < "$terrable_root/.bruno-image")"
 terrable_run_id="$$"
 terrable_network="terrable-api-test-${terrable_scenario}-${terrable_run_id}"
@@ -66,6 +69,11 @@ if [[ -n "${TERRABLE_PROVIDER_CACHE_DIR:-}" ]]; then
     terrable_cache_volume="$terrable_cache_volume,Z"
   fi
   terrable_cache_args+=(--env TF_PLUGIN_CACHE_DIR=/provider-cache --volume "$terrable_cache_volume")
+fi
+
+terrable_endpoint_args=()
+if [[ "$terrable_fixture" == api_gateway ]]; then
+  terrable_endpoint_args+=(--env TF_VAR_endpoint_type="$terrable_endpoint_type")
 fi
 
 # Floci launches the real Lambda runtime through the local engine's Docker API.
@@ -122,6 +130,7 @@ run_terraform() {
     --network "$terrable_network" \
     ${terrable_identity_args[@]+"${terrable_identity_args[@]}"} \
     ${terrable_cache_args[@]+"${terrable_cache_args[@]}"} \
+    ${terrable_endpoint_args[@]+"${terrable_endpoint_args[@]}"} \
     --env CHECKPOINT_DISABLE=1 \
     --env TF_DATA_DIR=/state/terraform-data \
     --env TF_CLI_ARGS_apply=-parallelism=1 \
@@ -130,6 +139,18 @@ run_terraform() {
     --volume "$terrable_state_volume" \
     --workdir "/workspace/tests/integration/floci/$terrable_fixture" \
     "$terrable_terraform_image" \
+      "$@"
+}
+
+run_aws() {
+  "$terrable_engine" run --rm \
+    --network "$terrable_network" \
+    --env AWS_ACCESS_KEY_ID=test \
+    --env AWS_SECRET_ACCESS_KEY=test \
+    --env AWS_DEFAULT_REGION=us-east-1 \
+    --env AWS_EC2_METADATA_DISABLED=true \
+    --env AWS_PAGER= \
+    "$terrable_aws_cli_image" \
     "$@"
 }
 
@@ -223,9 +244,45 @@ record_phase initial_apply
 terrable_api_id="$(run_terraform output -no-color -raw api_id)"
 if [[ "$terrable_scenario" == http-api ]]; then
   terrable_invoke_endpoint="http://floci:4566/restapis/$terrable_api_id/\$default/_user_request_/"
+  terrable_api_description="$(
+    run_aws \
+      apigatewayv2 get-api \
+      --api-id "$terrable_api_id" \
+      --endpoint-url http://floci:4566 \
+      --query '[ApiId,Name,ProtocolType]' \
+      --output text
+  )"
+  read -r terrable_observed_id terrable_observed_name terrable_observed_type <<< "$terrable_api_description"
+  terrable_expected_name="terrable-floci-test"
+  terrable_expected_type="HTTP"
 else
   terrable_invoke_endpoint="http://floci:4566/restapis/$terrable_api_id/default/_user_request_/"
+  terrable_api_description="$(
+    run_aws \
+      apigateway get-rest-api \
+      --rest-api-id "$terrable_api_id" \
+      --endpoint-url http://floci:4566 \
+      --query '[id,name,endpointConfiguration.types[0]]' \
+      --output text
+  )"
+  read -r terrable_observed_id terrable_observed_name terrable_observed_type <<< "$terrable_api_description"
+  terrable_expected_name="terrable-floci-v1-test"
+  terrable_expected_type="$terrable_endpoint_type"
 fi
+
+if [[ "$terrable_observed_id" != "$terrable_api_id" ]]; then
+  echo "AWS CLI returned API ID '$terrable_observed_id'; expected '$terrable_api_id'." >&2
+  exit 1
+fi
+if [[ "$terrable_observed_name" != "$terrable_expected_name" ]]; then
+  echo "AWS CLI returned API name '$terrable_observed_name'; expected '$terrable_expected_name'." >&2
+  exit 1
+fi
+if [[ "$terrable_observed_type" != "$terrable_expected_type" ]]; then
+  echo "AWS CLI returned API type '$terrable_observed_type'; expected '$terrable_expected_type'." >&2
+  exit 1
+fi
+record_phase control_plane
 
 # Verify the API from a consumer's point of view. The stored collection calls
 # GET, POST and PUT and checks their status and complete response bodies.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 01/09/2026
+
+- Support `REGIONAL`, `EDGE`, and `PRIVATE` endpoint configuration for V1 REST APIs while keeping Regional as the default and V2 HTTP APIs Regional-only. Private APIs require caller-owned VPC endpoint IDs and a valid resource policy and use dual-stack addressing.
+- Verify callable Regional and edge-optimized V1 APIs and the V2 protocol through a separate pinned AWS CLI container before exercising their HTTP behaviour.
+
 ## 31/08/2026
 
 - Group every deployment under a reserved `terrable:deployment` tag and, by default, a regional AWS Resource Group. Apply caller tags to all taggable API Gateway, Lambda, IAM and CloudWatch resources, expose the group identity, and allow unsupported emulators to disable grouping as one coherent feature.
