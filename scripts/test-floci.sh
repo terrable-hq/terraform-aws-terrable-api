@@ -5,7 +5,7 @@ set -euo pipefail
 terrable_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ $# -gt 1 ]]; then
-  echo "Usage: $0 [all|http-api|rest-api|rest-api-edge]" >&2
+  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge]" >&2
   exit 2
 fi
 terrable_scenario="${1:-all}"
@@ -14,11 +14,11 @@ case "$terrable_scenario" in
     # Local default retains all coverage. CI runs these in isolated matrix jobs.
     # Sequential local execution also permits one optional provider cache.
     bash "$0" http-api
-    bash "$0" rest-api
+    bash "$0" rest-api-regional
     exec bash "$0" rest-api-edge
     ;;
   http-api) terrable_fixture=http_api ;;
-  rest-api) terrable_fixture=api_gateway; terrable_endpoint_type=REGIONAL ;;
+  rest-api-regional) terrable_fixture=api_gateway; terrable_endpoint_type=REGIONAL ;;
   rest-api-edge) terrable_fixture=api_gateway; terrable_endpoint_type=EDGE ;;
   *) echo "Unknown integration scenario: $terrable_scenario" >&2; exit 2 ;;
 esac

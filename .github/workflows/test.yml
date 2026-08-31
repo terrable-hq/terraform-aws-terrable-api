@@ -31,7 +31,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        scenario: [http-api, rest-api, rest-api-edge]
+        scenario: [http-api, rest-api-regional, rest-api-edge]
     env:
       TERRABLE_PROVIDER_CACHE_DIR: ${{ github.workspace }}/.terrable/provider-cache
 

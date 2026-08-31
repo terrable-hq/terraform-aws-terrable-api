@@ -209,7 +209,7 @@ make test-locks
 make test-all
 ```
 
-Run one integration scenario with `./scripts/test-floci.sh http-api`, `./scripts/test-floci.sh rest-api`, or `./scripts/test-floci.sh rest-api-edge`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+Run one integration scenario with `./scripts/test-floci.sh http-api`, `./scripts/test-floci.sh rest-api-regional`, or `./scripts/test-floci.sh rest-api-edge`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
 
 ### Continuous integration
 
