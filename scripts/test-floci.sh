@@ -18,10 +18,8 @@ fi
 terrable_engine_name="$(basename "$terrable_engine")"
 terrable_terraform_version="$(tr -d '[:space:]' < "$terrable_root/.terraform-version")"
 terrable_terraform_image="docker.io/hashicorp/terraform:${terrable_terraform_version}"
-terrable_floci_image="${TERRABLE_FLOCI_IMAGE:-localhost/terrable-floci:1.7.0-readback}"
-if [[ -z "${TERRABLE_FLOCI_IMAGE:-}" ]]; then
-  "$terrable_engine" build --tag "$terrable_floci_image" "$terrable_root/tests/integration/floci/emulator"
-fi
+terrable_floci_image="${TERRABLE_FLOCI_IMAGE:-docker.io/floci/floci:1.7.0@sha256:bec9b9f749322444a57fb0f00d3e007ffd49015162361aab84ccecd9b4f5f8ed}"
+terrable_bruno_image="$(tr -d '[:space:]' < "$terrable_root/.bruno-image")"
 terrable_aws_cli_image="public.ecr.aws/aws-cli/aws-cli:2.36.14@sha256:72180b996fad939e764434d9a69a9512ed699a061cd5db198feeb2e9533fd750"
 terrable_run_id="$$"
 terrable_network="terrable-api-test-${terrable_run_id}"
@@ -110,6 +108,27 @@ run_bruno() {
       "$expected_prefix"
 }
 
+check_plan() {
+  # Preserve the actual refreshed plan for inspection. The test-only checker
+  # names two exact Floci read-back exceptions; no state/plan mutation and no
+  # production ignore_changes. HTTP and source-update checks remain mandatory.
+  # Follow-up: https://github.com/terrable-hq/terraform-aws-terrable-api/issues/3
+  local phase="$1" plan_exit=0
+  local report_dir="$terrable_root/.terrable/test-results/floci"
+  run_terraform plan -detailed-exitcode -input=false -no-color \
+    -out=/state/unchanged.tfplan || plan_exit=$?
+  # Exit 2 means changes to inspect; every other nonzero result is an error.
+  if [[ "$plan_exit" != 0 && "$plan_exit" != 2 ]]; then
+    echo "Terraform plan failed ($plan_exit)." >&2
+    return "$plan_exit"
+  fi
+  mkdir -p "$report_dir"
+  run_terraform show -json /state/unchanged.tfplan > "$report_dir/$phase-plan.json"
+  "$terrable_engine" run --rm --interactive --network none \
+    --volume "$terrable_volume" --entrypoint node "$terrable_bruno_image" \
+    /workspace/tests/integration/floci/check-plan.cjs < "$report_dir/$phase-plan.json"
+}
+
 cleanup() {
   local exit_code=$? child_name
   if [[ "$exit_code" != 0 ]]; then
@@ -166,8 +185,6 @@ if ! "$terrable_engine" run --rm \
   "$terrable_engine" logs "$terrable_floci_container" >&2
   exit 1
 fi
-
-source "$terrable_root/tests/integration/floci/check-readback.sh"
 
 run_terraform init -input=false -lockfile=readonly
 
@@ -311,13 +328,7 @@ fi
 
 run_bruno bundled
 
-if ! run_terraform plan \
-  -detailed-exitcode \
-  -input=false \
-  -no-color; then
-  echo "Terraform reported an error or drift after the independent AWS CLI check." >&2
-  exit 1
-fi
+check_plan bundled
 
 # Changing an imported TypeScript file must update the uploaded ZIP and live response.
 cp "$terrable_root/tests/integration/floci/api_gateway/updated-message.ts" "$terrable_state_dir/src/message.ts"
@@ -329,7 +340,7 @@ if [[ "$terrable_updated_hash" == "$terrable_original_hash" || -z "$terrable_upd
   exit 1
 fi
 run_bruno updated
-run_terraform plan -detailed-exitcode -input=false -no-color
+check_plan updated
 
 run_terraform destroy \
   -auto-approve \
@@ -338,4 +349,4 @@ run_terraform destroy \
 
 terrable_may_have_state=false
 
-echo "Verified V2 and V1 APIs through AWS CLI, stored Bruno GET/POST/PUT assertions, imported-source updates, no-drift plans, and destroy."
+echo "Verified V2 and V1 APIs through AWS CLI, stored Bruno GET/POST/PUT assertions, imported-source updates, no unexpected drift, and destroy."
