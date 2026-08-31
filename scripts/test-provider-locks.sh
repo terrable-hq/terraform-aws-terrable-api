@@ -15,9 +15,14 @@ else
   exit 1
 fi
 
-for terrable_fixture in api_gateway http_api; do
-  if ! cmp -s "$terrable_root/.terraform.lock.hcl" "$terrable_root/tests/integration/floci/$terrable_fixture/.terraform.lock.hcl"; then
-    echo "The root and $terrable_fixture provider lock files must match." >&2
+terrable_fixture_locks=(
+  "tests/integration/floci/api_gateway/.terraform.lock.hcl"
+  "tests/integration/floci/http_api/.terraform.lock.hcl"
+  "tests/integration/floci/iam_policies/.terraform.lock.hcl"
+)
+for terrable_fixture_lock in "${terrable_fixture_locks[@]}"; do
+  if ! cmp -s "$terrable_root/.terraform.lock.hcl" "$terrable_root/$terrable_fixture_lock"; then
+    echo "The root and $terrable_fixture_lock provider lock files must match." >&2
     exit 1
   fi
 done

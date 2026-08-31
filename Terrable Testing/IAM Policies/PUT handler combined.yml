@@ -1,0 +1,40 @@
+info:
+  name: PUT handler combined
+  type: http
+  seq: 3
+
+http:
+  method: PUT
+  url: "{{base_url}}"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.handler
+      operator: eq
+      value: Combined
+    - expression: res.body.access.globalManaged
+      operator: eq
+      value: "true"
+    - expression: res.body.access.globalInline
+      operator: eq
+      value: "true"
+    - expression: res.body.access.oneManaged
+      operator: eq
+      value: "true"
+    - expression: res.body.access.twoManaged
+      operator: eq
+      value: "true"
+    - expression: res.body.access.oneInline
+      operator: eq
+      value: "false"
+    - expression: res.body.access.combinedInline
+      operator: eq
+      value: "true"
+
+settings:
+  timeout: 180000
+  followRedirects: false

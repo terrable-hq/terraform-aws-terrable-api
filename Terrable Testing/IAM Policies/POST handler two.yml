@@ -1,0 +1,40 @@
+info:
+  name: POST handler two
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{base_url}}"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.handler
+      operator: eq
+      value: Two
+    - expression: res.body.access.globalManaged
+      operator: eq
+      value: "true"
+    - expression: res.body.access.globalInline
+      operator: eq
+      value: "true"
+    - expression: res.body.access.oneManaged
+      operator: eq
+      value: "false"
+    - expression: res.body.access.twoManaged
+      operator: eq
+      value: "true"
+    - expression: res.body.access.oneInline
+      operator: eq
+      value: "false"
+    - expression: res.body.access.combinedInline
+      operator: eq
+      value: "false"
+
+settings:
+  timeout: 180000
+  followRedirects: false

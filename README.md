@@ -148,8 +148,54 @@ The module uses [`terrable-hq/packager` 0.2.0](https://registry.terraform.io/pro
 - Artifacts default to `.terrable/build` (gitignored). Set `build_directory` to a writable absolute or root-relative directory when sources are read-only. Preserve artifacts at the same path between a saved plan and its apply.
 - Changes to imported source files are rebundled and uploaded through Lambda's `source_code_hash`.
 - Install third-party dependencies into `node_modules` before planning. Packager transpiles TypeScript without type-checking and is not a package installer; native addons, extra assets and bundler plugins are not supported by this module.
-- Each Lambda has its own Terraform-managed `/aws/lambda/<function-name>` log group and permissions to create execution-environment-specific streams and write events only within that group. Set the module-wide `log_retention_days` input to change every handler log group's retention from the 14-day default.
+- Each Lambda has its own execution role, Terraform-managed `/aws/lambda/<function-name>` log group, and permission to create execution-environment-specific streams and write events only within that group. Set the module-wide `log_retention_days` input to change every handler log group's retention from the 14-day default; application IAM can be added as described below. Environment variables, timeout, and memory configuration are not exposed yet.
 - Function and role names are `${api_name}-${handler_name}`; keep the combined name within 64 characters using letters, digits, `_` and `-`.
+
+### IAM policies
+
+Terrable keeps ownership of each handler's execution role and trust policy. Add managed policy ARNs or inline JSON documents globally for every handler, locally for one handler, or in both scopes:
+
+```hcl
+data "aws_iam_policy_document" "read_shared_parameter" {
+  statement {
+    actions   = ["ssm:GetParameter"]
+    resources = [aws_ssm_parameter.shared.arn]
+  }
+}
+
+module "api" {
+  source = "../path/to/terrable"
+
+  api_name = "example-api"
+
+  global_policies = {
+    SharedManagedPolicy = aws_iam_policy.shared.arn
+  }
+  global_inline_policies = {
+    ReadSharedParameter = data.aws_iam_policy_document.read_shared_parameter.json
+  }
+
+  handlers = {
+    ReadHandler = {
+      source = "./src/Read.ts"
+      http   = { GET = "/" }
+
+      policies = {
+        HandlerManagedPolicy = aws_iam_policy.handler.arn
+      }
+      inline_policies = {
+        ReadHandlerParameter = data.aws_iam_policy_document.read_handler_parameter.json
+      }
+    }
+  }
+}
+```
+
+`global_policies` and each handler's `policies` are maps of managed policy ARNs. Terrable deduplicates an ARN supplied through both scopes for the same role and treats these maps as the complete managed-policy attachment set for its module-owned role; out-of-band managed policy attachments are removed on the next apply. Map keys must not collide between the global and local scope of one handler.
+
+`global_inline_policies` and each handler's `inline_policies` are maps of IAM policy JSON strings. The map key becomes the inline policy name, so `data.aws_iam_policy_document.example.json` can be passed directly. Names must meet IAM's 1-128 character requirements, must be unique without relying on letter case, must not collide between scopes, and cannot be `logs`, which Terrable reserves for its logging permission. Invalid JSON is rejected during input validation.
+
+Omitting all four maps preserves the existing least-privilege role with only its per-handler logging permission. Supplying a custom execution role is not supported.
 
 ### Deployment grouping
 
@@ -169,6 +215,8 @@ Inputs:
 | `api_gateway_v1` | `object({ endpoint_type?, vpc_endpoint_ids?, resource_policy? })` | No | Selects a V1 REST API. Defaults to `REGIONAL`; also supports `EDGE` and `PRIVATE`. Private APIs require endpoint IDs and a JSON resource policy. |
 | `handlers` | `map(object)` | No | Handler sources and HTTP method-to-root-path mappings. Bundled and deployed for V1 or V2. |
 | `runtime` | `string` | No | AWS Lambda runtime identifier for every handler; defaults to `nodejs24.x`. |
+| `global_policies` | `map(string)` | No | Managed IAM policy ARNs attached to every handler role. |
+| `global_inline_policies` | `map(string)` | No | JSON IAM policy documents added to every handler role. |
 | `build_directory` | `string` | No | Artifact directory; defaults to `.terrable/build`. |
 | `log_retention_days` | `number` | No | CloudWatch Logs retention for every handler log group; defaults to `14`. |
 | `tags` | `map(string)` | No | Tags added to every taggable deployment resource. `terrable:deployment` is reserved and added automatically. |
@@ -203,23 +251,23 @@ The Floci test mounts the engine's Docker-compatible socket so it can launch rea
 # Fast Terraform contract tests with mocked providers
 make test
 
-# Deploy both API versions, call them, update their code, and tear them down
+# Deploy API and IAM scenarios through Floci and Bruno, then tear them down
 make test-floci
 
 # Verify signed provider checksums for Linux AMD64 and ARM64 containers
 make test-locks
 
-# Run every check
+# Run every credential-free local check
 make test-all
 ```
 
-Run one integration scenario with `./scripts/test-floci.sh http-api`, `./scripts/test-floci.sh rest-api-regional`, or `./scripts/test-floci.sh rest-api-edge`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+Run one integration scenario with `./scripts/test-floci.sh http-api`, `./scripts/test-floci.sh rest-api-regional`, `./scripts/test-floci.sh rest-api-edge`, or `./scripts/test-floci.sh iam-policies`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
 
 ### Continuous integration
 
-The `Test` workflow runs Terraform tests, provider-lock verification and a three-scenario integration matrix: V2 HTTP, V1 Regional, and V1 edge-optimized. Each integration job deploys its API, inspects it through an independent AWS CLI container, runs the same GET/POST/PUT behaviour checks, updates an imported source file, verifies the changed responses, and destroys the deployment. HTTP reports are retained even when a later step fails.
+The `Test` workflow runs Terraform tests, provider-lock verification and a four-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, and IAM policies. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno GET/POST/PUT checks, update an imported source file, verify the changed responses, and destroy the deployment. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
 
-`make test-floci` runs all three scenarios sequentially locally. Provider caching is optional:
+`make test-floci` runs all four scenarios sequentially locally. Provider caching is optional:
 
 ```shell
 TERRABLE_PROVIDER_CACHE_DIR="$PWD/.terrable/provider-cache" make test-floci
@@ -229,7 +277,7 @@ Each scenario owns its emulator, network, state, source copy, build artifacts an
 
 ### Provider lock files
 
-The root and both Floci fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
+The root and all three Floci fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
 
 After changing provider versions, regenerate the platform checksums and synchronise the fixture:
 
@@ -237,6 +285,7 @@ After changing provider versions, regenerate the platform checksums and synchron
 ./scripts/terraform.sh providers lock -platform=linux_amd64 -platform=linux_arm64
 cp .terraform.lock.hcl tests/integration/floci/api_gateway/.terraform.lock.hcl
 cp .terraform.lock.hcl tests/integration/floci/http_api/.terraform.lock.hcl
+cp .terraform.lock.hcl tests/integration/floci/iam_policies/.terraform.lock.hcl
 make test-locks
 ```
 
@@ -244,9 +293,9 @@ make test-locks
 
 ### Behaviour integration tests
 
-`Terrable Testing/API Gateway V1` contains the GET/POST/PUT requests and response assertions used for both API versions. The folder keeps its existing name so the collection remains unchanged. The containerized Bruno runner joins the disposable Floci network and receives the deployed endpoint; no URL editing or host installation is needed.
+`Terrable Testing/API Gateway V1` contains the GET/POST/PUT requests and response assertions used for both API versions. `Terrable Testing/IAM Policies` contains the three handler-specific policy decision checks. The containerized Bruno runner selects the relevant folder, joins the disposable Floci network, and receives the deployed endpoint; no URL editing or host installation is needed.
 
-Each scenario verifies the control-plane and observable behaviour:
+Each API-version scenario verifies the control-plane and observable behaviour:
 
 1. Apply an ordinary consumer configuration.
 2. Read the API through a separate AWS CLI container and verify its identity and API/protocol type; the V1 scenarios require their selected `REGIONAL` or `EDGE` configuration.
@@ -257,11 +306,13 @@ Each scenario verifies the control-plane and observable behaviour:
 
 This proves that Terraform creates both public V1 endpoint types and the V2 API as callable APIs, routes each method to Lambda, packages imported code, deploys changes, and returns Lambda responses. It deliberately does not assert emulator resource IDs, Lambda ZIP hashes or refreshed-plan internals. Terraform contract tests separately cover private V1 configuration, validation, permissions and integration configuration.
 
+The IAM scenario deploys three V2 handlers with different combinations of global and local managed and inline policies. An independent AWS CLI container requires the exact attached-policy ARNs and inline-policy names for each role. Each Lambda then asks Floci's enabled IAM evaluator for decisions on distinct actions, and Bruno requires all 24 expected handler identities, allows, and denials before the deployment is destroyed. This checks policy attachment and effective composition through the emulator while retaining the unit cases for malformed documents, name collisions, deduplication, and policy removal.
+
 V2 uses API Gateway payload format `2.0`; its fixture reads `event.requestContext.http.method`. V1 retains the payload 1.0 `event.httpMethod` contract. Floci exercises these same event shapes, so the HTTP tests no longer contain a payload-format fallback.
 
-The fixture intentionally uses a relative local module source to test this checkout. Floci is useful behavioural evidence, but it does not prove AWS IAM enforcement, edge-optimized routing, private VPC reachability or complete service parity. Private endpoint invocation and public endpoint migration/no-drift checks require a native-AWS environment; a future suite can run those lifecycles against `api_endpoint`, require a normal empty Terraform plan, and use CloudWatch Logs only for explicitly tested logging behaviour or failure diagnostics.
+The fixtures intentionally use a relative local module source to test this checkout. Floci is useful behavioural evidence but does not prove complete AWS service parity, edge-optimized routing, or private VPC reachability. Private endpoint invocation and public endpoint migration checks still require future focused acceptance.
 
-JUnit reports are retained under `.terrable/test-results/floci/<scenario>/{bundled,updated}/results.xml`. The disposable test does not publish host ports or leave the API running.
+JUnit reports are retained beneath `.terrable/test-results/floci/<scenario>/`. The disposable test does not publish host ports or leave the API running.
 
 **Runtime validation (31/08/2026):** both complete stock-Floci HTTP and REST lifecycles pass locally on Colima/Docker, including updated responses and destroy. A prior macOS/Podman source-update run failed when Floci restarted its Lambda runtime container; Docker is the verified local path. This local result does not establish a Linux CI result.
 
@@ -291,7 +342,8 @@ The project is progressing through independently testable vertical slices:
 - [x] Callable V1 root routes backed by Lambda proxy integrations and a deployment stage.
 - [x] Equivalent V2 HTTP API root routes, shared Lambda packaging/IAM/logs, and automatic stage deployment.
 - [x] Self-contained TypeScript packaging and deterministic deployment artifacts.
-- [ ] Per-handler IAM, logs, environment, timeout, and memory configuration.
+- [x] Global and per-handler managed and inline IAM application policies with Floci/Bruno acceptance coverage.
+- [ ] Per-handler logs, environment, timeout, and memory configuration.
 - [ ] Per-route JWT, Lambda, Cognito, and IAM authorization.
 - [ ] Nested REST resources, endpoint variants, custom domains, and Route53 aliases.
 - [ ] Real-AWS release integration tests and Terraform Registry publication.

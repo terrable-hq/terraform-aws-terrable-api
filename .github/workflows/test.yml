@@ -31,7 +31,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        scenario: [http-api, rest-api-regional, rest-api-edge]
+        scenario: [http-api, rest-api-regional, rest-api-edge, iam-policies]
     env:
       TERRABLE_PROVIDER_CACHE_DIR: ${{ github.workspace }}/.terrable/provider-cache
 
@@ -47,7 +47,7 @@ jobs:
           path: .terrable/provider-cache
           key: integration-providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.terraform-version', '.terraform.lock.hcl', 'tests/integration/floci/*/.terraform.lock.hcl') }}
 
-      # Keep deploy, HTTP checks, source update and destroy together.
+      # Keep each deploy, control-plane/HTTP verification and destroy together.
       - name: Run deployed API lifecycle
         env:
           TERRABLE_TEST_SCENARIO: ${{ matrix.scenario }}

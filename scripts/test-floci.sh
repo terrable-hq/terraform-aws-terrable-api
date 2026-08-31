@@ -5,7 +5,7 @@ set -euo pipefail
 terrable_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ $# -gt 1 ]]; then
-  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge]" >&2
+  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge|iam-policies]" >&2
   exit 2
 fi
 terrable_scenario="${1:-all}"
@@ -15,11 +15,13 @@ case "$terrable_scenario" in
     # Sequential local execution also permits one optional provider cache.
     bash "$0" http-api
     bash "$0" rest-api-regional
-    exec bash "$0" rest-api-edge
+    bash "$0" rest-api-edge
+    exec bash "$0" iam-policies
     ;;
   http-api) terrable_fixture=http_api ;;
   rest-api-regional) terrable_fixture=api_gateway; terrable_endpoint_type=REGIONAL ;;
   rest-api-edge) terrable_fixture=api_gateway; terrable_endpoint_type=EDGE ;;
+  iam-policies) terrable_fixture=iam_policies ;;
   *) echo "Unknown integration scenario: $terrable_scenario" >&2; exit 2 ;;
 esac
 echo "Running integration scenario: $terrable_scenario"
@@ -97,13 +99,20 @@ terrable_state_dir="$(mktemp -d "$terrable_temp_base/terrable-floci.XXXXXX")"
 terrable_state_volume="$terrable_state_dir:/state"
 terrable_identity_args=()
 terrable_floci_security_args=()
+terrable_floci_env_args=()
 terrable_may_have_state=false
 
-# Both versions exercise the same responses and imported-source update.
-mkdir "$terrable_state_dir/src"
-cp "$terrable_root/tests/integration/floci/api_gateway/src/"*.ts "$terrable_state_dir/src/"
-if [[ "$terrable_scenario" == http-api ]]; then
-  cp "$terrable_root/tests/integration/floci/http_api/Echo.ts" "$terrable_state_dir/src/Echo.ts"
+if [[ "$terrable_scenario" == iam-policies ]]; then
+  terrable_floci_env_args+=(--env FLOCI_SERVICES_IAM_ENFORCEMENT_ENABLED=true)
+fi
+
+# Both API-version scenarios exercise the same responses and imported-source update.
+if [[ "$terrable_scenario" != iam-policies ]]; then
+  mkdir "$terrable_state_dir/src"
+  cp "$terrable_root/tests/integration/floci/api_gateway/src/"*.ts "$terrable_state_dir/src/"
+  if [[ "$terrable_scenario" == http-api ]]; then
+    cp "$terrable_root/tests/integration/floci/http_api/Echo.ts" "$terrable_state_dir/src/Echo.ts"
+  fi
 fi
 
 if [[ -e /sys/fs/selinux/enforce ]]; then
@@ -155,13 +164,42 @@ run_aws() {
 }
 
 run_bruno() {
-  local expected_prefix="$1"
+  local folder="$1" expected_prefix="${2:-}"
+  local bruno_args=("$terrable_invoke_endpoint")
+  if [[ -n "$expected_prefix" ]]; then
+    bruno_args+=("$expected_prefix")
+  fi
   TERRABLE_CONTAINER_ENGINE="$terrable_engine" \
   TERRABLE_BRUNO_NETWORK="$terrable_network" \
-  TERRABLE_BRUNO_REPORT_DIR="${TERRABLE_BRUNO_REPORT_DIR:-$terrable_report_dir}/$expected_prefix" \
+  TERRABLE_BRUNO_FOLDER="$folder" \
+  TERRABLE_BRUNO_REPORT_DIR="${TERRABLE_BRUNO_REPORT_DIR:-$terrable_report_dir}/${expected_prefix:-iam}" \
     bash "$terrable_root/scripts/bruno.sh" \
-      "$terrable_invoke_endpoint" \
-      "$expected_prefix"
+      "${bruno_args[@]}"
+}
+
+assert_role_policies() {
+  local role_name="$1" expected_managed="$2" expected_inline="$3"
+  local actual_managed actual_inline
+
+  actual_managed="$(run_aws iam list-attached-role-policies \
+    --role-name "$role_name" \
+    --endpoint-url http://floci:4566 \
+    --query 'sort(AttachedPolicies[].PolicyArn)' \
+    --output text | tr '\t' ',')"
+  actual_inline="$(run_aws iam list-role-policies \
+    --role-name "$role_name" \
+    --endpoint-url http://floci:4566 \
+    --query 'sort(PolicyNames)' \
+    --output text | tr '\t' ',')"
+
+  if [[ "$actual_managed" != "$expected_managed" ]]; then
+    echo "Unexpected managed policies for $role_name: $actual_managed" >&2
+    return 1
+  fi
+  if [[ "$actual_inline" != "$expected_inline" ]]; then
+    echo "Unexpected inline policies for $role_name: $actual_inline" >&2
+    return 1
+  fi
 }
 
 cleanup() {
@@ -206,6 +244,7 @@ trap 'exit 143' TERM
 "$terrable_engine" run --detach \
   --user 0:0 \
   ${terrable_floci_security_args[@]+"${terrable_floci_security_args[@]}"} \
+  ${terrable_floci_env_args[@]+"${terrable_floci_env_args[@]}"} \
   --name "$terrable_floci_container" \
   --network "$terrable_network" \
   --network-alias floci \
@@ -242,7 +281,7 @@ fi
 record_phase initial_apply
 
 terrable_api_id="$(run_terraform output -no-color -raw api_id)"
-if [[ "$terrable_scenario" == http-api ]]; then
+if [[ "$terrable_scenario" == http-api || "$terrable_scenario" == iam-policies ]]; then
   terrable_invoke_endpoint="http://floci:4566/restapis/$terrable_api_id/\$default/_user_request_/"
   terrable_api_description="$(
     run_aws \
@@ -253,7 +292,11 @@ if [[ "$terrable_scenario" == http-api ]]; then
       --output text
   )"
   read -r terrable_observed_id terrable_observed_name terrable_observed_type <<< "$terrable_api_description"
-  terrable_expected_name="terrable-floci-test"
+  if [[ "$terrable_scenario" == iam-policies ]]; then
+    terrable_expected_name="terrable-floci-iam-test"
+  else
+    terrable_expected_name="terrable-floci-test"
+  fi
   terrable_expected_type="HTTP"
 else
   terrable_invoke_endpoint="http://floci:4566/restapis/$terrable_api_id/default/_user_request_/"
@@ -284,17 +327,38 @@ if [[ "$terrable_observed_type" != "$terrable_expected_type" ]]; then
 fi
 record_phase control_plane
 
-# Verify the API from a consumer's point of view. The stored collection calls
-# GET, POST and PUT and checks their status and complete response bodies.
-run_bruno bundled
-record_phase initial_http
+if [[ "$terrable_scenario" == iam-policies ]]; then
+  assert_role_policies \
+    "$(run_terraform output -raw one_role_name)" \
+    "$(run_terraform output -raw one_managed_policy_arns)" \
+    "$(run_terraform output -raw one_inline_policy_names)"
+  assert_role_policies \
+    "$(run_terraform output -raw two_role_name)" \
+    "$(run_terraform output -raw two_managed_policy_arns)" \
+    "$(run_terraform output -raw two_inline_policy_names)"
+  assert_role_policies \
+    "$(run_terraform output -raw combined_role_name)" \
+    "$(run_terraform output -raw combined_managed_policy_arns)" \
+    "$(run_terraform output -raw combined_inline_policy_names)"
+  record_phase role_policies
 
-# A changed imported source file must change the behaviour after the next apply.
-cp "$terrable_root/tests/integration/floci/api_gateway/updated-message.ts" "$terrable_state_dir/src/message.ts"
-run_terraform apply -auto-approve -input=false -no-color
-record_phase source_update
-run_bruno updated
-record_phase updated_http
+  # The IAM collection calls each handler and verifies its complete allow/deny matrix.
+  run_bruno "IAM Policies"
+  record_phase iam_http
+
+else
+  # Verify the API from a consumer's point of view. The stored collection calls
+  # GET, POST and PUT and checks their status and complete response bodies.
+  run_bruno "API Gateway V1" bundled
+  record_phase initial_http
+
+  # A changed imported source file must change the behaviour after the next apply.
+  cp "$terrable_root/tests/integration/floci/api_gateway/updated-message.ts" "$terrable_state_dir/src/message.ts"
+  run_terraform apply -auto-approve -input=false -no-color
+  record_phase source_update
+  run_bruno "API Gateway V1" updated
+  record_phase updated_http
+fi
 
 run_terraform destroy \
   -auto-approve \
@@ -304,4 +368,8 @@ record_phase destroy
 
 terrable_may_have_state=false
 
-echo "Verified $terrable_scenario through HTTP behaviour before and after a source update, then destroy."
+if [[ "$terrable_scenario" == iam-policies ]]; then
+  echo "Verified $terrable_scenario through independent role inspection, Bruno allow/deny behaviour, and destroy."
+else
+  echo "Verified $terrable_scenario through HTTP behaviour before and after a source update, then destroy."
+fi

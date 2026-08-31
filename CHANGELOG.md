@@ -6,6 +6,9 @@
 - Support `REGIONAL`, `EDGE`, and `PRIVATE` endpoint configuration for V1 REST APIs while keeping Regional as the default and V2 HTTP APIs Regional-only. Private APIs require caller-owned VPC endpoint IDs and a valid resource policy and use dual-stack addressing.
 - Verify callable Regional and edge-optimized V1 APIs and the V2 protocol through a separate pinned AWS CLI container before exercising their HTTP behaviour.
 - Allow callers to select the AWS Lambda runtime shared by their handlers, defaulting to `nodejs24.x` and leaving runtime support decisions to AWS rather than a module-owned allow-list.
+- Add deployment-wide and handler-specific managed and inline IAM application policies while preserving Terrable-owned execution roles, trust, and narrowly scoped logging permissions.
+- Validate inline policy JSON and names, reject global/local key collisions, reserve the built-in `logs` policy name, and deduplicate repeated managed policy ARNs per handler role.
+- Exercise IAM policies as a normal Floci integration scenario on every pull request: independently inspect every role, then use the stored Bruno collection to invoke three handlers and prove their global/local managed and inline allow/deny decisions before teardown.
 
 ## 31/08/2026
 
