@@ -4,6 +4,7 @@
 
 - Support `REGIONAL`, `EDGE`, and `PRIVATE` endpoint configuration for V1 REST APIs while keeping Regional as the default and V2 HTTP APIs Regional-only. Private APIs require caller-owned VPC endpoint IDs and a valid resource policy and use dual-stack addressing.
 - Verify callable Regional and edge-optimized V1 APIs and the V2 protocol through a separate pinned AWS CLI container before exercising their HTTP behaviour.
+- Allow callers to select the AWS Lambda runtime shared by their handlers, defaulting to `nodejs24.x` and leaving runtime support decisions to AWS rather than a module-owned allow-list.
 
 ## 31/08/2026
 

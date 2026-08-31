@@ -86,7 +86,7 @@ run "bundles_each_handler_once_and_deploys_its_artifact" {
       aws_lambda_function.handlers[name].filename == data.packager_bundle.handlers[name].artifact_path &&
       aws_lambda_function.handlers[name].source_code_hash == data.packager_bundle.handlers[name].base64sha256 &&
       aws_lambda_function.handlers[name].handler == "index.handler" &&
-      aws_lambda_function.handlers[name].runtime == "nodejs22.x" &&
+      aws_lambda_function.handlers[name].runtime == "nodejs24.x" &&
       aws_lambda_function.handlers[name].role == aws_iam_role.handlers[name].arn
     ])
     error_message = "Each Lambda must use its own Packager artifact/hash, caller-relative source, and Node.js handler contract."
@@ -166,6 +166,19 @@ run "supports_a_writable_custom_build_directory" {
   assert {
     condition     = data.packager_bundle.handlers["Echo"].output_directory == "/state/build"
     error_message = "Consumers must be able to keep artifacts on a writable volume separate from source."
+  }
+}
+
+run "uses_the_caller_selected_lambda_runtime" {
+  command = plan
+  variables {
+    runtime = "nodejs20.x"
+  }
+  assert {
+    condition = alltrue([
+      for function in values(aws_lambda_function.handlers) : function.runtime == "nodejs20.x"
+    ])
+    error_message = "Every Lambda must use the caller-selected runtime."
   }
 }
 

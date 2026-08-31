@@ -52,7 +52,7 @@ resource "aws_lambda_function" "handlers" {
   role             = aws_iam_role.handlers[each.key].arn
   filename         = data.packager_bundle.handlers[each.key].artifact_path
   source_code_hash = data.packager_bundle.handlers[each.key].base64sha256
-  runtime          = "nodejs22.x"
+  runtime          = var.runtime
   handler          = "index.handler"
   memory_size      = 128
   timeout          = 3
