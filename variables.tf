@@ -3,6 +3,25 @@ variable "api_name" {
   type        = string
 }
 
+variable "tags" {
+  description = "Tags to apply to taggable resources in the deployment. The terrable:deployment tag is reserved and added automatically."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = !contains(keys(var.tags), "terrable:deployment")
+    error_message = "The terrable:deployment tag is reserved for Terrable's deployment grouping."
+  }
+}
+
+variable "deployment_grouping_enabled" {
+  description = "Add Terrable's deployment tag and create an AWS Resource Group. Disable only when the target environment cannot persist the required tag or implement Resource Groups."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "api_gateway_v1" {
   description = "Selects an API Gateway V1 REST API when set."
   type        = object({})

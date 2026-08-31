@@ -18,3 +18,13 @@ output "execution_arn" {
     aws_api_gateway_rest_api.this[0].execution_arn
   ) : aws_apigatewayv2_api.this[0].execution_arn
 }
+
+output "resource_group_name" {
+  description = "Name of the AWS Resource Group containing the deployment's supported resources."
+  value       = one(aws_resourcegroups_group.this[*].name)
+}
+
+output "resource_group_arn" {
+  description = "ARN of the AWS Resource Group containing the deployment's supported resources."
+  value       = one(aws_resourcegroups_group.this[*].arn)
+}

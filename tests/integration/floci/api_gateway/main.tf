@@ -39,6 +39,9 @@ module "subject_v1" {
   api_gateway_v1  = {}
   build_directory = "/state/build"
 
+  # Floci does not implement Resource Groups or persist all service tags.
+  deployment_grouping_enabled = false
+
   handlers = {
     TestHandler = {
       source = "/state/src/Echo.ts"

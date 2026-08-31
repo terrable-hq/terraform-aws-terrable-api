@@ -2,6 +2,7 @@
 
 ## 31/08/2026
 
+- Group every deployment under a reserved `terrable:deployment` tag and, by default, a regional AWS Resource Group. Apply caller tags to all taggable API Gateway, Lambda, IAM and CloudWatch resources, expose the group identity, and allow unsupported emulators to disable grouping as one coherent feature.
 - Make V2 HTTP APIs callable with bundled root handlers, per-handler IAM/logs, scoped Lambda permissions and automatic `$default` stage deployment. V2 uses its native payload 2.0 event contract; V1 behaviour and empty V2 APIs are preserved.
 - Verify both API versions through the same consumer-visible lifecycle: deploy, call GET/POST/PUT, update imported source, require updated responses, and destroy. Remove resource-shape assertions, plan exceptions and tests of the test harness.
 - Run HTTP and REST integration scenarios independently in CI, retain their Bruno reports, and keep `make test-all` as the complete local check.
