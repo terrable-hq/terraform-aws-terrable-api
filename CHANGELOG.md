@@ -2,6 +2,7 @@
 
 ## 31/08/2026
 
+- Prepare missing integration-test images concurrently and cache verified provider packages in CI (optional locally), without caching test state or relaxing lifecycle assertions. Add preparation failure-path tests and retained per-phase timing reports to guide further performance work.
 - Split CI into parallel Terraform tests, Integration tests, Test harness tests and Provider lock checks, with separate failure reporting and retained integration reports/plans. Keep `make test-all` as the complete local test command.
 - Keep stock Floci and confine its two known read-back exemptions to test assertions, with explicit explanations and regression coverage rejecting unrelated drift. Track restoring strictly empty plans in [#3](https://github.com/terrable-hq/terraform-aws-terrable-api/issues/3).
 - Document the verified Colima/Docker lifecycle and the separate, non-exempted Podman Lambda-update failure; no custom emulator image or production workaround is required.

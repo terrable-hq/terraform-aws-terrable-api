@@ -25,6 +25,31 @@ terrable_run_id="$$"
 terrable_network="terrable-api-test-${terrable_run_id}"
 terrable_floci_container="terrable-floci-${terrable_run_id}"
 terrable_volume="$terrable_root:/workspace:ro"
+terrable_start_seconds=$SECONDS
+terrable_phase_seconds=$SECONDS
+terrable_report_dir="$terrable_root/.terrable/test-results/floci"
+mkdir -p "$terrable_report_dir"
+printf 'phase\tseconds\n' > "$terrable_report_dir/timings.tsv"
+
+record_phase() {
+  printf '%s\t%d\n' "$1" "$((SECONDS - terrable_phase_seconds))" \
+    | tee -a "$terrable_report_dir/timings.tsv"
+  terrable_phase_seconds=$SECONDS
+}
+
+# Cache only provider packages, never state, plans, source or build artifacts.
+# Terraform still verifies cached packages against the read-only lock file.
+# Opt-in locally: concurrent runs must not write to the same provider cache.
+terrable_cache_args=()
+if [[ -n "${TERRABLE_PROVIDER_CACHE_DIR:-}" ]]; then
+  mkdir -p "$TERRABLE_PROVIDER_CACHE_DIR"
+  terrable_cache_dir="$(cd "$TERRABLE_PROVIDER_CACHE_DIR" && pwd -P)"
+  terrable_cache_volume="$terrable_cache_dir:/provider-cache"
+  if [[ -e /sys/fs/selinux/enforce ]]; then
+    terrable_cache_volume="$terrable_cache_volume,Z"
+  fi
+  terrable_cache_args+=(--env TF_PLUGIN_CACHE_DIR=/provider-cache --volume "$terrable_cache_volume")
+fi
 
 # Floci launches the real Lambda runtime through the local engine's Docker API.
 # For remote Podman this path belongs to the VM, not the macOS host.
@@ -75,6 +100,7 @@ run_terraform() {
   "$terrable_engine" run --rm \
     --network "$terrable_network" \
     ${terrable_identity_args[@]+"${terrable_identity_args[@]}"} \
+    ${terrable_cache_args[@]+"${terrable_cache_args[@]}"} \
     --env CHECKPOINT_DISABLE=1 \
     --env TF_DATA_DIR=/state/terraform-data \
     --env TF_CLI_ARGS_apply=-parallelism=1 \
@@ -132,6 +158,8 @@ check_plan() {
 cleanup() {
   local exit_code=$? child_name
   if [[ "$exit_code" != 0 ]]; then
+    # Do not attribute a failed download/apply's elapsed time to cleanup.
+    record_phase failed_phase
     "$terrable_engine" logs "$terrable_floci_container" >&2 || true
   fi
   if [[ "$terrable_may_have_state" == "true" ]]; then
@@ -153,12 +181,21 @@ cleanup() {
   if [[ "$terrable_state_dir" == /tmp/terrable-floci.* || "$terrable_state_dir" == /private/tmp/terrable-floci.* ]]; then
     rm -r -- "$terrable_state_dir"
   fi
+  record_phase cleanup
+  printf 'total\t%d\nexit_code\t%d\n' "$((SECONDS - terrable_start_seconds))" "$exit_code" \
+    | tee -a "$terrable_report_dir/timings.tsv"
   exit "$exit_code"
 }
 
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# These downloads are independent. Preparation must succeed before any resources
+# are created; the helper checks every pull's status rather than losing failures.
+TERRABLE_CONTAINER_ENGINE="$terrable_engine" sh "$terrable_root/scripts/prepare-test-images.sh" \
+  "$terrable_floci_image" "$terrable_terraform_image" "$terrable_aws_cli_image" "$terrable_bruno_image"
+record_phase image_preparation
 
 "$terrable_engine" network create "$terrable_network" >/dev/null
 
@@ -186,7 +223,9 @@ if ! "$terrable_engine" run --rm \
   exit 1
 fi
 
+record_phase emulator_start
 run_terraform init -input=false -lockfile=readonly
+record_phase provider_init
 
 terrable_may_have_state=true
 
@@ -197,6 +236,7 @@ if ! run_terraform apply \
   "$terrable_engine" logs "$terrable_floci_container" >&2
   exit 1
 fi
+record_phase initial_apply
 
 terrable_api_id="$(run_terraform output -no-color -raw api_id)"
 terrable_api_endpoint="$(run_terraform output -no-color -raw api_endpoint)"
@@ -326,13 +366,17 @@ if [[ "$terrable_runtime" != "nodejs22.x" || "$terrable_handler" != "index.handl
   exit 1
 fi
 
+record_phase aws_inspection
 run_bruno bundled
+record_phase initial_http
 
 check_plan bundled
+record_phase initial_plan
 
 # Changing an imported TypeScript file must update the uploaded ZIP and live response.
 cp "$terrable_root/tests/integration/floci/api_gateway/updated-message.ts" "$terrable_state_dir/src/message.ts"
 run_terraform apply -auto-approve -input=false -no-color
+record_phase source_update
 terrable_updated_hash="$(run_aws lambda get-function-configuration \
   --function-name "$terrable_function_name" --query CodeSha256 --output text)"
 if [[ "$terrable_updated_hash" == "$terrable_original_hash" || -z "$terrable_updated_hash" ]]; then
@@ -340,12 +384,15 @@ if [[ "$terrable_updated_hash" == "$terrable_original_hash" || -z "$terrable_upd
   exit 1
 fi
 run_bruno updated
+record_phase updated_verification
 check_plan updated
+record_phase updated_plan
 
 run_terraform destroy \
   -auto-approve \
   -input=false \
   -no-color
+record_phase destroy
 
 terrable_may_have_state=false
 

@@ -27,10 +27,20 @@ jobs:
     name: Integration tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      TERRABLE_PROVIDER_CACHE_DIR: ${{ github.workspace }}/.terrable/provider-cache
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      # Packages only: each job has an isolated cache directory, and Terraform
+      # still verifies the lockfile. Never cache state or deployed resources.
+      - name: Cache verified Terraform provider packages
+        uses: actions/cache@v4
+        with:
+          path: .terrable/provider-cache
+          key: integration-providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.terraform-version', '.terraform.lock.hcl', 'tests/integration/floci/api_gateway/.terraform.lock.hcl') }}
 
       # Keep apply, HTTP checks, source update, plan checks and destroy together.
       # The assertion's regression tests run separately in the harness job.
@@ -59,6 +69,9 @@ jobs:
 
       - name: Test drift exemptions and rejection of unexpected changes
         run: make test-floci-plan
+
+      - name: Test concurrent preparation and pull failures
+        run: make test-preparation
 
   provider-locks:
     name: Provider lock checks

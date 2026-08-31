@@ -164,12 +164,28 @@ The `Test` workflow runs four independent jobs in parallel on pull requests and 
 | --- | --- |
 | Terraform tests | `make test-unit`: formatting, validation and module contract tests. |
 | Integration tests | `scripts/test-floci.sh`: deploy to stock Floci, AWS CLI inspection, Bruno requests, Lambda source update, plan assertions and destroy. |
-| Test harness tests | `make test-bruno` and `make test-floci-plan`: runner positive/negative cases and drift-exemption regression tests. |
+| Test harness tests | `make test-bruno`, `make test-floci-plan` and `make test-preparation`: runner positive/negative cases, drift-exemption tests and concurrent image preparation/failure checks. |
 | Provider lock checks | `make test-locks`: verified provider checksums for Linux AMD64 and ARM64. |
 
 Each job has its own runner; none waits for another check to pass. The integration lifecycle itself remains sequential, and its Bruno reports and plan JSON are uploaded as `integration-results` even on failure. The integration job calls the lifecycle script directly because the harness job already runs the plan-checker regression tests. `make test-all` remains the complete local entry point.
 
 If branch protection requires the former `Terraform and Floci` check, replace that requirement with all four names above when adopting this workflow.
+
+### Integration test performance
+
+Before starting the disposable environment, the harness pulls missing Floci, Terraform, AWS CLI and Bruno images concurrently. Images already present are reused; every pull must succeed, and all pulls are awaited even if one fails. No custom image is built. `make test-preparation` checks concurrency, cached-image reuse and failure propagation without a real engine or network inside the test container.
+
+CI caches only Terraform provider packages, keyed by runner OS/architecture, Terraform version and both provider lock files. `terraform init -lockfile=readonly` still verifies packages against the committed checksums. State, plans, source copies and Lambda build artifacts remain disposable. The independent provider-lock job still verifies signed registry packages for both architectures.
+
+Local provider caching is optional:
+
+```shell
+TERRABLE_PROVIDER_CACHE_DIR="$PWD/.terrable/provider-cache" make test-floci
+```
+
+Use a separate cache directory for concurrently running local lifecycles: Terraform does not guarantee concurrent writes to a shared plugin cache. The cache is an optimization, not a prerequisite; omit the variable to install providers afresh.
+
+Phase durations and total elapsed seconds are printed and saved to `.terrable/test-results/floci/timings.tsv`, alongside the plans and Bruno reports uploaded by CI. Compare cold and warm runs separately. All AWS CLI checks, both Bruno runs, the source/hash update, refreshed plan assertions and destroy remain required and sequential; apply/destroy retain `-parallelism=1` for the known Floci race.
 
 ### Provider lock files
 
