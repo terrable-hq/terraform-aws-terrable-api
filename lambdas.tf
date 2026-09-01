@@ -10,7 +10,8 @@ data "packager_bundle" "handlers" {
 resource "aws_iam_role" "handlers" {
   for_each = var.handlers
 
-  name = "${var.api_name}-${each.key}"
+  name                  = "${var.api_name}-${each.key}"
+  force_detach_policies = true
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -45,6 +46,37 @@ resource "aws_iam_role_policy" "logs" {
   })
 }
 
+resource "aws_iam_role_policy_attachments_exclusive" "application" {
+  # Keep the reconciler when the desired set becomes empty so removed inputs
+  # detach cleanly. Role deletion force-detaches because destroying this
+  # relationship resource alone intentionally leaves its attachments in AWS.
+  for_each = var.handlers
+
+  role_name   = aws_iam_role.handlers[each.key].id
+  policy_arns = toset(concat(values(var.global_policies), values(each.value.policies)))
+}
+
+locals {
+  handler_inline_policies = merge([
+    for handler_name, handler in var.handlers : {
+      for policy_name, policy in merge(var.global_inline_policies, handler.inline_policies) :
+      jsonencode([handler_name, policy_name]) => {
+        handler_name = handler_name
+        policy_name  = policy_name
+        policy       = policy
+      }
+    }
+  ]...)
+}
+
+resource "aws_iam_role_policy" "application" {
+  for_each = local.handler_inline_policies
+
+  name   = each.value.policy_name
+  role   = aws_iam_role.handlers[each.value.handler_name].id
+  policy = each.value.policy
+}
+
 resource "aws_lambda_function" "handlers" {
   for_each = var.handlers
 
@@ -59,5 +91,9 @@ resource "aws_lambda_function" "handlers" {
   tags             = local.deployment_tags
 
   # Log groups and permissions must exist before the function can be invoked.
-  depends_on = [aws_iam_role_policy.logs]
+  depends_on = [
+    aws_iam_role_policy.logs,
+    aws_iam_role_policy.application,
+    aws_iam_role_policy_attachments_exclusive.application,
+  ]
 }

@@ -65,11 +65,45 @@ variable "api_gateway_v1" {
   }
 }
 
+variable "global_policies" {
+  description = "Managed IAM policy ARNs to attach to every handler execution role. Map keys identify policies in configuration."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+}
+
+variable "global_inline_policies" {
+  description = "JSON IAM policy documents to add to every handler execution role. Map keys become inline policy names."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for policy in values(var.global_inline_policies) : can(jsondecode(policy))
+    ])
+    error_message = "Global inline policies must contain valid JSON."
+  }
+
+  validation {
+    condition = (
+      alltrue([
+        for name in keys(var.global_inline_policies) :
+        can(regex("^[0-9A-Za-z_+=,.@-]{1,128}$", name)) && lower(name) != "logs"
+      ]) &&
+      length(distinct([for name in keys(var.global_inline_policies) : lower(name)])) == length(var.global_inline_policies)
+    )
+    error_message = "Global inline policy names must be case-insensitively unique, use 1-128 IAM-compatible characters, and cannot use Terrable's reserved logs name."
+  }
+}
+
 variable "handlers" {
   description = "JavaScript/TypeScript handlers exporting handler, with HTTP method-to-root-path mappings for V1 or V2. Sources are relative to the root Terraform configuration."
   type = map(object({
-    source = string
-    http   = map(string)
+    source          = string
+    http            = map(string)
+    policies        = optional(map(string), {})
+    inline_policies = optional(map(string), {})
   }))
   default = {}
 
@@ -90,6 +124,46 @@ variable "handlers" {
       ])
     ])
     error_message = "API Gateway V1 and V2 currently support only the root path (/)."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for handler in values(var.handlers) : [
+        for policy in values(handler.inline_policies) : can(jsondecode(policy))
+      ]
+    ]))
+    error_message = "Handler inline policies must contain valid JSON."
+  }
+
+  validation {
+    condition = alltrue([
+      for handler in values(var.handlers) :
+      alltrue([
+        for name in keys(handler.inline_policies) :
+        can(regex("^[0-9A-Za-z_+=,.@-]{1,128}$", name)) && lower(name) != "logs"
+      ]) &&
+      length(distinct([for name in keys(handler.inline_policies) : lower(name)])) == length(handler.inline_policies)
+    ])
+    error_message = "Handler inline policy names must be case-insensitively unique, use 1-128 IAM-compatible characters, and cannot use Terrable's reserved logs name."
+  }
+
+  validation {
+    condition = alltrue([
+      for handler in values(var.handlers) :
+      length(setintersection(toset(keys(var.global_policies)), toset(keys(handler.policies)))) == 0
+    ])
+    error_message = "Global and handler managed policy keys must be distinct for each handler."
+  }
+
+  validation {
+    condition = alltrue([
+      for handler in values(var.handlers) :
+      length(setintersection(
+        toset([for name in keys(var.global_inline_policies) : lower(name)]),
+        toset([for name in keys(handler.inline_policies) : lower(name)])
+      )) == 0
+    ])
+    error_message = "Global and handler inline policy names must be distinct for each handler."
   }
 }
 
