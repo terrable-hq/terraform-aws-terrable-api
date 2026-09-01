@@ -65,7 +65,8 @@ Add handlers to make the V2 API callable. Each handler is bundled once, deployed
 module "example_api" {
   source = "../path/to/terrable"
 
-  api_name = "example-api"
+  api_name           = "example-api"
+  log_retention_days = 3
 
   handlers = {
     TestHandler = {
@@ -147,7 +148,7 @@ The module uses [`terrable-hq/packager` 0.2.0](https://registry.terraform.io/pro
 - Artifacts default to `.terrable/build` (gitignored). Set `build_directory` to a writable absolute or root-relative directory when sources are read-only. Preserve artifacts at the same path between a saved plan and its apply.
 - Changes to imported source files are rebundled and uploaded through Lambda's `source_code_hash`.
 - Install third-party dependencies into `node_modules` before planning. Packager transpiles TypeScript without type-checking and is not a package installer; native addons, extra assets and bundler plugins are not supported by this module.
-- Each Lambda has its own execution role, log group (14-day retention), and permissions to write only its own logs. Application IAM, environment variables and runtime tuning are not exposed yet.
+- Each Lambda has its own Terraform-managed `/aws/lambda/<function-name>` log group and permissions to create execution-environment-specific streams and write events only within that group. Set the module-wide `log_retention_days` input to change every handler log group's retention from the 14-day default.
 - Function and role names are `${api_name}-${handler_name}`; keep the combined name within 64 characters using letters, digits, `_` and `-`.
 
 ### Deployment grouping
@@ -169,6 +170,7 @@ Inputs:
 | `handlers` | `map(object)` | No | Handler sources and HTTP method-to-root-path mappings. Bundled and deployed for V1 or V2. |
 | `runtime` | `string` | No | AWS Lambda runtime identifier for every handler; defaults to `nodejs24.x`. |
 | `build_directory` | `string` | No | Artifact directory; defaults to `.terrable/build`. |
+| `log_retention_days` | `number` | No | CloudWatch Logs retention for every handler log group; defaults to `14`. |
 | `tags` | `map(string)` | No | Tags added to every taggable deployment resource. `terrable:deployment` is reserved and added automatically. |
 | `deployment_grouping_enabled` | `bool` | No | Add Terrable's deployment tag and create the AWS Resource Group; defaults to `true`. Disable only for unsupported emulators. |
 

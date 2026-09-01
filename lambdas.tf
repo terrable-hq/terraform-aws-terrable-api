@@ -26,7 +26,7 @@ resource "aws_cloudwatch_log_group" "handlers" {
   for_each = var.handlers
 
   name              = "/aws/lambda/${var.api_name}-${each.key}"
-  retention_in_days = 14
+  retention_in_days = var.log_retention_days
   tags              = local.deployment_tags
 }
 
