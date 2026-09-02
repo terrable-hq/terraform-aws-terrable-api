@@ -5,7 +5,7 @@ set -euo pipefail
 terrable_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ $# -gt 1 ]]; then
-  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge|iam-policies]" >&2
+  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge|handler-timeouts|iam-policies]" >&2
   exit 2
 fi
 terrable_scenario="${1:-all}"
@@ -16,11 +16,13 @@ case "$terrable_scenario" in
     bash "$0" http-api
     bash "$0" rest-api-regional
     bash "$0" rest-api-edge
+    bash "$0" handler-timeouts
     exec bash "$0" iam-policies
     ;;
   http-api) terrable_fixture=http_api ;;
   rest-api-regional) terrable_fixture=api_gateway; terrable_endpoint_type=REGIONAL ;;
   rest-api-edge) terrable_fixture=api_gateway; terrable_endpoint_type=EDGE ;;
+  handler-timeouts) terrable_fixture=handler_timeouts ;;
   iam-policies) terrable_fixture=iam_policies ;;
   *) echo "Unknown integration scenario: $terrable_scenario" >&2; exit 2 ;;
 esac
@@ -106,14 +108,20 @@ if [[ "$terrable_scenario" == iam-policies ]]; then
   terrable_floci_env_args+=(--env FLOCI_SERVICES_IAM_ENFORCEMENT_ENABLED=true)
 fi
 
-# Both API-version scenarios exercise the same responses and imported-source update.
-if [[ "$terrable_scenario" != iam-policies ]]; then
-  mkdir "$terrable_state_dir/src"
-  cp "$terrable_root/tests/integration/floci/api_gateway/src/"*.ts "$terrable_state_dir/src/"
-  if [[ "$terrable_scenario" == http-api ]]; then
-    cp "$terrable_root/tests/integration/floci/http_api/Echo.ts" "$terrable_state_dir/src/Echo.ts"
-  fi
-fi
+# Copy only the sources owned by each scenario into its disposable state volume.
+case "$terrable_scenario" in
+  http-api|rest-api-regional|rest-api-edge)
+    mkdir "$terrable_state_dir/src"
+    cp "$terrable_root/tests/integration/floci/api_gateway/src/"*.ts "$terrable_state_dir/src/"
+    if [[ "$terrable_scenario" == http-api ]]; then
+      cp "$terrable_root/tests/integration/floci/http_api/Echo.ts" "$terrable_state_dir/src/Echo.ts"
+    fi
+    ;;
+  handler-timeouts)
+    mkdir "$terrable_state_dir/src"
+    cp "$terrable_root/tests/integration/floci/handler_timeouts/Slow.ts" "$terrable_state_dir/src/"
+    ;;
+esac
 
 if [[ -e /sys/fs/selinux/enforce ]]; then
   terrable_volume="$terrable_root:/workspace:ro,Z"
@@ -164,7 +172,8 @@ run_aws() {
 }
 
 run_bruno() {
-  local folder="$1" expected_prefix="${2:-}"
+  local folder="$1" expected_prefix="${2:-}" report_name
+  report_name="${3:-${expected_prefix:-iam}}"
   local bruno_args=("$terrable_invoke_endpoint")
   if [[ -n "$expected_prefix" ]]; then
     bruno_args+=("$expected_prefix")
@@ -172,7 +181,7 @@ run_bruno() {
   TERRABLE_CONTAINER_ENGINE="$terrable_engine" \
   TERRABLE_BRUNO_NETWORK="$terrable_network" \
   TERRABLE_BRUNO_FOLDER="$folder" \
-  TERRABLE_BRUNO_REPORT_DIR="${TERRABLE_BRUNO_REPORT_DIR:-$terrable_report_dir}/${expected_prefix:-iam}" \
+  TERRABLE_BRUNO_REPORT_DIR="${TERRABLE_BRUNO_REPORT_DIR:-$terrable_report_dir}/$report_name" \
     bash "$terrable_root/scripts/bruno.sh" \
       "${bruno_args[@]}"
 }
@@ -198,6 +207,21 @@ assert_role_policies() {
   fi
   if [[ "$actual_inline" != "$expected_inline" ]]; then
     echo "Unexpected inline policies for $role_name: $actual_inline" >&2
+    return 1
+  fi
+}
+
+assert_function_timeout() {
+  local function_name="$1" expected_timeout="$2" actual_timeout
+
+  actual_timeout="$(run_aws lambda get-function-configuration \
+    --function-name "$function_name" \
+    --endpoint-url http://floci:4566 \
+    --query Timeout \
+    --output text)"
+
+  if [[ "$actual_timeout" != "$expected_timeout" ]]; then
+    echo "Unexpected timeout for $function_name: $actual_timeout; expected $expected_timeout." >&2
     return 1
   fi
 }
@@ -281,7 +305,7 @@ fi
 record_phase initial_apply
 
 terrable_api_id="$(run_terraform output -no-color -raw api_id)"
-if [[ "$terrable_scenario" == http-api || "$terrable_scenario" == iam-policies ]]; then
+if [[ "$terrable_scenario" == http-api || "$terrable_scenario" == handler-timeouts || "$terrable_scenario" == iam-policies ]]; then
   terrable_invoke_endpoint="http://floci:4566/restapis/$terrable_api_id/\$default/_user_request_/"
   terrable_api_description="$(
     run_aws \
@@ -292,7 +316,9 @@ if [[ "$terrable_scenario" == http-api || "$terrable_scenario" == iam-policies ]
       --output text
   )"
   read -r terrable_observed_id terrable_observed_name terrable_observed_type <<< "$terrable_api_description"
-  if [[ "$terrable_scenario" == iam-policies ]]; then
+  if [[ "$terrable_scenario" == handler-timeouts ]]; then
+    terrable_expected_name="terrable-floci-timeout-test"
+  elif [[ "$terrable_scenario" == iam-policies ]]; then
     terrable_expected_name="terrable-floci-iam-test"
   else
     terrable_expected_name="terrable-floci-test"
@@ -327,7 +353,16 @@ if [[ "$terrable_observed_type" != "$terrable_expected_type" ]]; then
 fi
 record_phase control_plane
 
-if [[ "$terrable_scenario" == iam-policies ]]; then
+if [[ "$terrable_scenario" == handler-timeouts ]]; then
+  assert_function_timeout "$(run_terraform output -raw override_function_name)" 2
+  assert_function_timeout "$(run_terraform output -raw global_function_name)" 3
+  record_phase function_timeouts
+
+  # The timeout collection proves both slow handlers fail at the HTTP boundary.
+  run_bruno "Handler Timeouts" "" timeout
+  record_phase timeout_http
+
+elif [[ "$terrable_scenario" == iam-policies ]]; then
   assert_role_policies \
     "$(run_terraform output -raw one_role_name)" \
     "$(run_terraform output -raw one_managed_policy_arns)" \
@@ -368,7 +403,9 @@ record_phase destroy
 
 terrable_may_have_state=false
 
-if [[ "$terrable_scenario" == iam-policies ]]; then
+if [[ "$terrable_scenario" == handler-timeouts ]]; then
+  echo "Verified $terrable_scenario through independent Lambda configuration, Bruno timeout behaviour, and destroy."
+elif [[ "$terrable_scenario" == iam-policies ]]; then
   echo "Verified $terrable_scenario through independent role inspection, Bruno allow/deny behaviour, and destroy."
 else
   echo "Verified $terrable_scenario through HTTP behaviour before and after a source update, then destroy."

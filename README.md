@@ -255,7 +255,7 @@ The Floci test mounts the engine's Docker-compatible socket so it can launch rea
 # Fast Terraform contract tests with mocked providers
 make test
 
-# Deploy API and IAM scenarios through Floci and Bruno, then tear them down
+# Deploy API, timeout, and IAM scenarios through Floci and Bruno, then tear them down
 make test-floci
 
 # Verify signed provider checksums for Linux AMD64 and ARM64 containers
@@ -265,13 +265,13 @@ make test-locks
 make test-all
 ```
 
-Run one integration scenario with `./scripts/test-floci.sh http-api`, `./scripts/test-floci.sh rest-api-regional`, `./scripts/test-floci.sh rest-api-edge`, or `./scripts/test-floci.sh iam-policies`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+Run one integration scenario with `./scripts/test-floci.sh http-api`, `./scripts/test-floci.sh rest-api-regional`, `./scripts/test-floci.sh rest-api-edge`, `./scripts/test-floci.sh handler-timeouts`, or `./scripts/test-floci.sh iam-policies`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
 
 ### Continuous integration
 
-The `Test` workflow runs Terraform tests, provider-lock verification and a four-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, and IAM policies. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno GET/POST/PUT checks, update an imported source file, verify the changed responses, and destroy the deployment. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
+The `Test` workflow runs Terraform tests, provider-lock verification and a five-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, handler timeouts, and IAM policies. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno GET/POST/PUT checks, update an imported source file, verify the changed responses, and destroy the deployment. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
 
-`make test-floci` runs all four scenarios sequentially locally. Provider caching is optional:
+`make test-floci` runs all five scenarios sequentially locally. Provider caching is optional:
 
 ```shell
 TERRABLE_PROVIDER_CACHE_DIR="$PWD/.terrable/provider-cache" make test-floci
@@ -281,13 +281,14 @@ Each scenario owns its emulator, network, state, source copy, build artifacts an
 
 ### Provider lock files
 
-The root and all three Floci fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
+The root and all four Floci fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
 
 After changing provider versions, regenerate the platform checksums and synchronise the fixture:
 
 ```shell
 ./scripts/terraform.sh providers lock -platform=linux_amd64 -platform=linux_arm64
 cp .terraform.lock.hcl tests/integration/floci/api_gateway/.terraform.lock.hcl
+cp .terraform.lock.hcl tests/integration/floci/handler_timeouts/.terraform.lock.hcl
 cp .terraform.lock.hcl tests/integration/floci/http_api/.terraform.lock.hcl
 cp .terraform.lock.hcl tests/integration/floci/iam_policies/.terraform.lock.hcl
 make test-locks
@@ -297,7 +298,7 @@ make test-locks
 
 ### Behaviour integration tests
 
-`Terrable Testing/API Gateway V1` contains the GET/POST/PUT requests and response assertions used for both API versions. `Terrable Testing/IAM Policies` contains the three handler-specific policy decision checks. The containerized Bruno runner selects the relevant folder, joins the disposable Floci network, and receives the deployed endpoint; no URL editing or host installation is needed.
+`Terrable Testing/API Gateway V1` contains the GET/POST/PUT requests and response assertions used for both API versions. `Terrable Testing/Handler Timeouts` contains the global-fallback and handler-override timeout checks. `Terrable Testing/IAM Policies` contains the three handler-specific policy decision checks. The containerized Bruno runner selects the relevant folder, joins the disposable Floci network, and receives the deployed endpoint; no URL editing or host installation is needed.
 
 Each API-version scenario verifies the control-plane and observable behaviour:
 
@@ -311,6 +312,8 @@ Each API-version scenario verifies the control-plane and observable behaviour:
 This proves that Terraform creates both public V1 endpoint types and the V2 API as callable APIs, routes each method to Lambda, packages imported code, deploys changes, and returns Lambda responses. It deliberately does not assert emulator resource IDs, Lambda ZIP hashes or refreshed-plan internals. Terraform contract tests separately cover private V1 configuration, validation, permissions and integration configuration.
 
 The IAM scenario deploys three V2 handlers with different combinations of global and local managed and inline policies. An independent AWS CLI container requires the exact attached-policy ARNs and inline-policy names for each role. Each Lambda then asks Floci's enabled IAM evaluator for decisions on distinct actions, and Bruno requires all 24 expected handler identities, allows, and denials before the deployment is destroyed. This checks policy attachment and effective composition through the emulator while retaining the unit cases for malformed documents, name collisions, deduplication, and policy removal.
+
+The handler-timeouts scenario deploys two V2 handlers that each wait five seconds: one has a 2-second override and one inherits the module-wide 3-second timeout. An independent AWS CLI container first requires those exact deployed Lambda settings. Bruno then invokes both routes and requires API Gateway's `502` internal-error response, proving neither handler reaches its success response before Floci terminates it.
 
 V2 uses API Gateway payload format `2.0`; its fixture reads `event.requestContext.http.method`. V1 retains the payload 1.0 `event.httpMethod` contract. Floci exercises these same event shapes, so the HTTP tests no longer contain a payload-format fallback.
 
