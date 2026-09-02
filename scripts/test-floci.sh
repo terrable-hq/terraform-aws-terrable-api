@@ -74,6 +74,7 @@ if [[ -n "${TERRABLE_PROVIDER_CACHE_DIR:-}" ]]; then
 fi
 
 terrable_endpoint_args=()
+terrable_environment_args=()
 if [[ "$terrable_fixture" == api_gateway ]]; then
   terrable_endpoint_args+=(--env TF_VAR_endpoint_type="$terrable_endpoint_type")
 fi
@@ -140,6 +141,7 @@ run_terraform() {
     ${terrable_identity_args[@]+"${terrable_identity_args[@]}"} \
     ${terrable_cache_args[@]+"${terrable_cache_args[@]}"} \
     ${terrable_endpoint_args[@]+"${terrable_endpoint_args[@]}"} \
+    ${terrable_environment_args[@]+"${terrable_environment_args[@]}"} \
     --env CHECKPOINT_DISABLE=1 \
     --env TF_DATA_DIR=/state/terraform-data \
     --env TF_CLI_ARGS_apply=-parallelism=1 \
@@ -198,6 +200,22 @@ assert_role_policies() {
   fi
   if [[ "$actual_inline" != "$expected_inline" ]]; then
     echo "Unexpected inline policies for $role_name: $actual_inline" >&2
+    return 1
+  fi
+}
+
+assert_function_environment() {
+  local function_name="$1" expected_global="$2" expected_handler="$3" expected_override="$4"
+  local actual
+
+  actual="$(run_aws lambda get-function-configuration \
+    --function-name "$function_name" \
+    --endpoint-url http://floci:4566 \
+    --query 'join(`,`, [Environment.Variables.GLOBAL_ONLY, Environment.Variables.HANDLER_ONLY, Environment.Variables.OVERRIDDEN])' \
+    --output text)"
+
+  if [[ "$actual" != "$expected_global,$expected_handler,$expected_override" ]]; then
+    echo "Unexpected environment variables for $function_name: $actual" >&2
     return 1
   fi
 }
@@ -340,11 +358,26 @@ if [[ "$terrable_scenario" == iam-policies ]]; then
     "$(run_terraform output -raw combined_role_name)" \
     "$(run_terraform output -raw combined_managed_policy_arns)" \
     "$(run_terraform output -raw combined_inline_policy_names)"
-  record_phase role_policies
+  assert_function_environment "$(run_terraform output -raw one_role_name)" initial one one
+  assert_function_environment "$(run_terraform output -raw two_role_name)" initial two global
+  assert_function_environment "$(run_terraform output -raw combined_role_name)" initial combined combined
+  record_phase role_and_environment_configuration
 
-  # The IAM collection calls each handler and verifies its complete allow/deny matrix.
-  run_bruno "IAM Policies"
-  record_phase iam_http
+  # The IAM collection calls each handler and verifies its complete allow/deny
+  # matrix together with global, overridden and isolated environment values.
+  run_bruno "IAM Policies" initial
+  record_phase initial_handler_http
+
+  terrable_environment_args=(--env TF_VAR_global_environment_value=updated)
+  run_terraform apply -auto-approve -input=false -no-color
+  record_phase environment_update
+  assert_function_environment "$(run_terraform output -raw one_role_name)" updated one one
+  assert_function_environment "$(run_terraform output -raw two_role_name)" updated two global
+  assert_function_environment "$(run_terraform output -raw combined_role_name)" updated combined combined
+  run_bruno "IAM Policies" updated
+  record_phase updated_handler_http
+  run_terraform plan -detailed-exitcode -input=false -no-color
+  record_phase no_drift
 
 else
   # Verify the API from a consumer's point of view. The stored collection calls
@@ -369,7 +402,7 @@ record_phase destroy
 terrable_may_have_state=false
 
 if [[ "$terrable_scenario" == iam-policies ]]; then
-  echo "Verified $terrable_scenario through independent role inspection, Bruno allow/deny behaviour, and destroy."
+  echo "Verified $terrable_scenario through independent role/environment inspection, Bruno behaviour before and after an environment update, no drift, and destroy."
 else
   echo "Verified $terrable_scenario through HTTP behaviour before and after a source update, then destroy."
 fi
