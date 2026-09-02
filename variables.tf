@@ -97,14 +97,23 @@ variable "global_inline_policies" {
   }
 }
 
+variable "global_environment_variables" {
+  description = "Environment variables applied to every handler. Handler-specific values override matching global keys."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+  sensitive   = true
+}
+
 variable "handlers" {
-  description = "JavaScript/TypeScript handlers exporting handler, with HTTP method-to-root-path mappings for V1 or V2. Sources are relative to the root Terraform configuration."
+  description = "JavaScript/TypeScript handlers exporting handler, with HTTP method-to-root-path mappings, optional timeout overrides, and optional environment variables. Sources are relative to the root Terraform configuration."
   type = map(object({
-    source          = string
-    http            = map(string)
-    timeout         = optional(number)
-    policies        = optional(map(string), {})
-    inline_policies = optional(map(string), {})
+    source                = string
+    http                  = map(string)
+    timeout               = optional(number)
+    policies              = optional(map(string), {})
+    inline_policies       = optional(map(string), {})
+    environment_variables = optional(map(string), {})
   }))
   default = {}
 

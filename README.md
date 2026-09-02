@@ -151,8 +151,41 @@ The module uses [`terrable-hq/packager` 0.2.0](https://registry.terraform.io/pro
 - Artifacts default to `.terrable/build` (gitignored). Set `build_directory` to a writable absolute or root-relative directory when sources are read-only. Preserve artifacts at the same path between a saved plan and its apply.
 - Changes to imported source files are rebundled and uploaded through Lambda's `source_code_hash`.
 - Install third-party dependencies into `node_modules` before planning. Packager transpiles TypeScript without type-checking and is not a package installer; native addons, extra assets and bundler plugins are not supported by this module.
-- Each Lambda has its own execution role, Terraform-managed `/aws/lambda/<function-name>` log group, and permission to create execution-environment-specific streams and write events only within that group. Set the module-wide `log_retention_days` input to change every handler log group's retention from the 14-day default; application IAM can be added as described below. Environment variables and memory configuration are not exposed yet.
+- Each Lambda has its own execution role, Terraform-managed `/aws/lambda/<function-name>` log group, and permission to create execution-environment-specific streams and write events only within that group. Set the module-wide `log_retention_days` input to change every handler log group's retention from the 14-day default; application IAM can be added as described below. Memory configuration is not exposed yet.
 - Function and role names are `${api_name}-${handler_name}`; keep the combined name within 64 characters using letters, digits, `_` and `-`.
+
+### Environment variables
+
+Set `global_environment_variables` for values shared by every handler and `environment_variables` inside one handler for local values. Terrable merges the maps independently for each Lambda; a handler value wins when the same key exists globally:
+
+```hcl
+module "api" {
+  source = "../path/to/terrable"
+
+  api_name = "example-api"
+
+  global_environment_variables = {
+    LOG_LEVEL     = "info"
+    SHARED_SECRET = var.shared_secret
+  }
+
+  handlers = {
+    TestHandler = {
+      source = "./src/Echo.ts"
+      http   = { GET = "/" }
+
+      environment_variables = {
+        LOG_LEVEL      = "debug"
+        HANDLER_SECRET = var.handler_secret
+      }
+    }
+  }
+}
+```
+
+In this example, `TestHandler` receives `LOG_LEVEL = "debug"` plus both secret values. Other handlers receive the global `LOG_LEVEL = "info"` and `SHARED_SECRET`, but never `HANDLER_SECRET`. A handler with neither global nor local values has no Lambda environment block.
+
+Terrable marks the global input and every merged Lambda environment map as sensitive so Terraform redacts them from normal CLI output. No environment values are exposed as module outputs. Sensitive values are still stored in Terraform state, so use an encrypted, access-controlled remote backend and avoid committing local state.
 
 ### IAM policies
 
@@ -216,9 +249,10 @@ Inputs:
 | --- | --- | --- | --- |
 | `api_name` | `string` | Yes | Name of the selected API Gateway API. |
 | `api_gateway_v1` | `object({ endpoint_type?, vpc_endpoint_ids?, resource_policy? })` | No | Selects a V1 REST API. Defaults to `REGIONAL`; also supports `EDGE` and `PRIVATE`. Private APIs require endpoint IDs and a JSON resource policy. |
-| `handlers` | `map(object)` | No | Handler sources, HTTP method-to-root-path mappings, and optional per-handler timeout overrides. Bundled and deployed for V1 or V2. |
+| `handlers` | `map(object)` | No | Handler sources, HTTP method-to-root-path mappings, optional per-handler timeout overrides, and optional handler-specific environment variables. Bundled and deployed for V1 or V2. |
 | `runtime` | `string` | No | AWS Lambda runtime identifier for every handler; defaults to `nodejs24.x`. |
 | `timeout` | `number` | No | Lambda timeout in whole seconds used when a handler has no override; accepts `1`-`900` and defaults to `3`. |
+| `global_environment_variables` | `map(string)` | No | Sensitive environment variables applied to every handler; handler-specific values override matching keys. |
 | `global_policies` | `map(string)` | No | Managed IAM policy ARNs attached to every handler role. |
 | `global_inline_policies` | `map(string)` | No | JSON IAM policy documents added to every handler role. |
 | `build_directory` | `string` | No | Artifact directory; defaults to `.terrable/build`. |
@@ -351,7 +385,8 @@ The project is progressing through independently testable vertical slices:
 - [x] Self-contained TypeScript packaging and deterministic deployment artifacts.
 - [x] Global and per-handler managed and inline IAM application policies with Floci/Bruno acceptance coverage.
 - [x] Module-wide Lambda timeout with per-handler overrides.
-- [ ] Per-handler logs, environment, and memory configuration.
+- [x] Module-wide and per-handler Lambda environment variables.
+- [ ] Per-handler log retention and memory configuration.
 - [ ] Per-route JWT, Lambda, Cognito, and IAM authorization.
 - [ ] Nested REST resources, endpoint variants, custom domains, and Route53 aliases.
 - [ ] Real-AWS release integration tests and Terraform Registry publication.

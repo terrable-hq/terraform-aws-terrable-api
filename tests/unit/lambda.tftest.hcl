@@ -201,6 +201,71 @@ run "creates_handler_log_groups_with_global_retention" {
   }
 }
 
+run "merges_global_and_handler_environment_variables_per_handler" {
+  command = plan
+  variables {
+    global_environment_variables = {
+      GLOBAL_ONLY = "shared"
+      OVERRIDDEN  = "global"
+    }
+    handlers = {
+      Echo = {
+        source = "./src/Echo.ts"
+        http   = { GET = "/", POST = "/" }
+        environment_variables = {
+          ECHO_ONLY  = "echo"
+          OVERRIDDEN = "echo"
+        }
+      }
+      Other = {
+        source = "./src/Other.ts"
+        http   = { PUT = "/" }
+        environment_variables = {
+          OTHER_ONLY = "other"
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = nonsensitive(aws_lambda_function.handlers["Echo"].environment[0].variables) == tomap({
+      GLOBAL_ONLY = "shared"
+      ECHO_ONLY   = "echo"
+      OVERRIDDEN  = "echo"
+    })
+    error_message = "Handler environment variables must merge with global values and override duplicate keys."
+  }
+
+  assert {
+    condition = nonsensitive(aws_lambda_function.handlers["Other"].environment[0].variables) == tomap({
+      GLOBAL_ONLY = "shared"
+      OTHER_ONLY  = "other"
+      OVERRIDDEN  = "global"
+    })
+    error_message = "Environment variables must remain isolated between handlers."
+  }
+
+  assert {
+    condition = (
+      issensitive(var.global_environment_variables) &&
+      issensitive(aws_lambda_function.handlers["Echo"].environment[0].variables) &&
+      issensitive(aws_lambda_function.handlers["Other"].environment[0].variables)
+    )
+    error_message = "Global inputs and merged Lambda environment values must remain sensitive."
+  }
+}
+
+run "omits_environment_configuration_when_no_values_are_set" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for function in values(aws_lambda_function.handlers) : length(function.environment) == 0
+    ])
+    error_message = "Handlers without global or local environment variables must not gain an environment block."
+  }
+}
+
 run "normalizes_any_and_scopes_its_permission_to_the_root" {
   command = apply
   variables {

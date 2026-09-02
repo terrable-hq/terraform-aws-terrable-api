@@ -67,6 +67,11 @@ locals {
       }
     }
   ]...)
+
+  handler_environment_variables = {
+    for handler_name, handler in var.handlers :
+    handler_name => merge(var.global_environment_variables, handler.environment_variables)
+  }
 }
 
 resource "aws_iam_role_policy" "application" {
@@ -89,6 +94,14 @@ resource "aws_lambda_function" "handlers" {
   memory_size      = 128
   timeout          = coalesce(each.value.timeout, var.timeout)
   tags             = local.deployment_tags
+
+  dynamic "environment" {
+    for_each = length(nonsensitive(keys(local.handler_environment_variables[each.key]))) > 0 ? [true] : []
+
+    content {
+      variables = sensitive(local.handler_environment_variables[each.key])
+    }
+  }
 
   # Log groups and permissions must exist before the function can be invoked.
   depends_on = [

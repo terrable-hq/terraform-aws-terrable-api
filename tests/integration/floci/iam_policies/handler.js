@@ -28,10 +28,15 @@ exports.handler = async function handler() {
   const access = Object.fromEntries(await Promise.all(
     Object.entries(actions).map(async ([name, action]) => [name, await isAllowed(roleArn, action)]),
   ));
+  const environment = {
+    globalOnly: process.env.GLOBAL_ONLY,
+    handlerOnly: process.env.HANDLER_ONLY,
+    overridden: process.env.OVERRIDDEN,
+  };
 
   return {
     statusCode: 200,
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ handler: handlerName, access }),
+    body: JSON.stringify({ handler: handlerName, access, environment }),
   };
 };
