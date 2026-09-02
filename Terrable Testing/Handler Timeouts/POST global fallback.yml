@@ -1,0 +1,19 @@
+info:
+  name: POST global timeout fallback
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{base_url}}"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "502"
+
+settings:
+  timeout: 30000
+  followRedirects: false

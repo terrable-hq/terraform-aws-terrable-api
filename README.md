@@ -67,10 +67,12 @@ module "example_api" {
 
   api_name           = "example-api"
   log_retention_days = 3
+  timeout            = 30
 
   handlers = {
     TestHandler = {
-      source = "./src/Echo.ts"
+      source  = "./src/Echo.ts"
+      timeout = 60
       http = {
         GET  = "/"
         POST = "/"
@@ -144,11 +146,12 @@ V1 handlers receive the method as `event.httpMethod` instead.
 The module uses [`terrable-hq/packager` 0.2.0](https://registry.terraform.io/providers/terrable-hq/packager/0.2.0). `terraform init` installs the provider normally. Its embedded esbuild bundles JavaScript/TypeScript imports into a deterministic ZIP containing CommonJS `index.js`; **Node.js, npm and Rolldown are not required for bundling**. Node.js runs in AWS Lambda, not on the machine running Terraform.
 
 - Export a function named `handler`. Lambdas default to `nodejs24.x` and use `index.handler`, 128 MB memory and a 3-second timeout. Set `runtime` to pass another runtime identifier through to AWS for every handler; Terrable does not maintain an allow-list, so new AWS runtime versions do not require a module release.
+- Set the module-wide `timeout` to change the fallback for every Lambda, or set `handlers.<name>.timeout` for one handler. A handler value takes precedence over the module-wide value. Both accept whole seconds from `1` through AWS Lambda's maximum of `900`; omitting both preserves the 3-second default.
 - Relative handler sources and `build_directory` resolve from the root Terraform configuration. When composing another local module, pass `${path.module}/src/Echo.ts` to locate sources beside that module.
 - Artifacts default to `.terrable/build` (gitignored). Set `build_directory` to a writable absolute or root-relative directory when sources are read-only. Preserve artifacts at the same path between a saved plan and its apply.
 - Changes to imported source files are rebundled and uploaded through Lambda's `source_code_hash`.
 - Install third-party dependencies into `node_modules` before planning. Packager transpiles TypeScript without type-checking and is not a package installer; native addons, extra assets and bundler plugins are not supported by this module.
-- Each Lambda has its own execution role, Terraform-managed `/aws/lambda/<function-name>` log group, and permission to create execution-environment-specific streams and write events only within that group. Set the module-wide `log_retention_days` input to change every handler log group's retention from the 14-day default; application IAM can be added as described below. Timeout and memory configuration are not exposed yet.
+- Each Lambda has its own execution role, Terraform-managed `/aws/lambda/<function-name>` log group, and permission to create execution-environment-specific streams and write events only within that group. Set the module-wide `log_retention_days` input to change every handler log group's retention from the 14-day default; application IAM can be added as described below. Memory configuration is not exposed yet.
 - Function and role names are `${api_name}-${handler_name}`; keep the combined name within 64 characters using letters, digits, `_` and `-`.
 
 ### Environment variables
@@ -246,8 +249,9 @@ Inputs:
 | --- | --- | --- | --- |
 | `api_name` | `string` | Yes | Name of the selected API Gateway API. |
 | `api_gateway_v1` | `object({ endpoint_type?, vpc_endpoint_ids?, resource_policy? })` | No | Selects a V1 REST API. Defaults to `REGIONAL`; also supports `EDGE` and `PRIVATE`. Private APIs require endpoint IDs and a JSON resource policy. |
-| `handlers` | `map(object)` | No | Handler sources, HTTP method-to-root-path mappings, and optional handler-specific environment variables. Bundled and deployed for V1 or V2. |
+| `handlers` | `map(object)` | No | Handler sources, HTTP method-to-root-path mappings, optional per-handler timeout overrides, and optional handler-specific environment variables. Bundled and deployed for V1 or V2. |
 | `runtime` | `string` | No | AWS Lambda runtime identifier for every handler; defaults to `nodejs24.x`. |
+| `timeout` | `number` | No | Lambda timeout in whole seconds used when a handler has no override; accepts `1`-`900` and defaults to `3`. |
 | `global_environment_variables` | `map(string)` | No | Sensitive environment variables applied to every handler; handler-specific values override matching keys. |
 | `global_policies` | `map(string)` | No | Managed IAM policy ARNs attached to every handler role. |
 | `global_inline_policies` | `map(string)` | No | JSON IAM policy documents added to every handler role. |
@@ -285,7 +289,7 @@ The Floci test mounts the engine's Docker-compatible socket so it can launch rea
 # Fast Terraform contract tests with mocked providers
 make test
 
-# Deploy API and IAM scenarios through Floci and Bruno, then tear them down
+# Deploy API, timeout, and IAM scenarios through Floci and Bruno, then tear them down
 make test-floci
 
 # Verify signed provider checksums for Linux AMD64 and ARM64 containers
@@ -295,13 +299,13 @@ make test-locks
 make test-all
 ```
 
-Run one integration scenario with `./scripts/test-floci.sh http-api`, `./scripts/test-floci.sh rest-api-regional`, `./scripts/test-floci.sh rest-api-edge`, or `./scripts/test-floci.sh iam-policies`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+Run one integration scenario with `./scripts/test-floci.sh http-api`, `./scripts/test-floci.sh rest-api-regional`, `./scripts/test-floci.sh rest-api-edge`, `./scripts/test-floci.sh handler-timeouts`, or `./scripts/test-floci.sh iam-policies`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
 
 ### Continuous integration
 
-The `Test` workflow runs Terraform tests, provider-lock verification and a four-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, and IAM policies. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno GET/POST/PUT checks, update an imported source file, verify the changed responses, and destroy the deployment. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
+The `Test` workflow runs Terraform tests, provider-lock verification and a five-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, handler timeouts, and IAM policies. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno GET/POST/PUT checks, update an imported source file, verify the changed responses, and destroy the deployment. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
 
-`make test-floci` runs all four scenarios sequentially locally. Provider caching is optional:
+`make test-floci` runs all five scenarios sequentially locally. Provider caching is optional:
 
 ```shell
 TERRABLE_PROVIDER_CACHE_DIR="$PWD/.terrable/provider-cache" make test-floci
@@ -311,13 +315,14 @@ Each scenario owns its emulator, network, state, source copy, build artifacts an
 
 ### Provider lock files
 
-The root and all three Floci fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
+The root and all four Floci fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
 
 After changing provider versions, regenerate the platform checksums and synchronise the fixture:
 
 ```shell
 ./scripts/terraform.sh providers lock -platform=linux_amd64 -platform=linux_arm64
 cp .terraform.lock.hcl tests/integration/floci/api_gateway/.terraform.lock.hcl
+cp .terraform.lock.hcl tests/integration/floci/handler_timeouts/.terraform.lock.hcl
 cp .terraform.lock.hcl tests/integration/floci/http_api/.terraform.lock.hcl
 cp .terraform.lock.hcl tests/integration/floci/iam_policies/.terraform.lock.hcl
 make test-locks
@@ -327,7 +332,7 @@ make test-locks
 
 ### Behaviour integration tests
 
-`Terrable Testing/API Gateway V1` contains the GET/POST/PUT requests and response assertions used for both API versions. `Terrable Testing/IAM Policies` contains the three handler-specific policy decision checks. The containerized Bruno runner selects the relevant folder, joins the disposable Floci network, and receives the deployed endpoint; no URL editing or host installation is needed.
+`Terrable Testing/API Gateway V1` contains the GET/POST/PUT requests and response assertions used for both API versions. `Terrable Testing/Handler Timeouts` contains the global-fallback and handler-override timeout checks. `Terrable Testing/IAM Policies` contains the three handler-specific policy decision checks. The containerized Bruno runner selects the relevant folder, joins the disposable Floci network, and receives the deployed endpoint; no URL editing or host installation is needed.
 
 Each API-version scenario verifies the control-plane and observable behaviour:
 
@@ -341,6 +346,8 @@ Each API-version scenario verifies the control-plane and observable behaviour:
 This proves that Terraform creates both public V1 endpoint types and the V2 API as callable APIs, routes each method to Lambda, packages imported code, deploys changes, and returns Lambda responses. It deliberately does not assert emulator resource IDs, Lambda ZIP hashes or refreshed-plan internals. Terraform contract tests separately cover private V1 configuration, validation, permissions and integration configuration.
 
 The IAM scenario deploys three V2 handlers with different combinations of global and local managed and inline policies. An independent AWS CLI container requires the exact attached-policy ARNs and inline-policy names for each role. Each Lambda then asks Floci's enabled IAM evaluator for decisions on distinct actions, and Bruno requires all 24 expected handler identities, allows, and denials before the deployment is destroyed. This checks policy attachment and effective composition through the emulator while retaining the unit cases for malformed documents, name collisions, deduplication, and policy removal.
+
+The handler-timeouts scenario deploys two V2 handlers that each wait five seconds: one has a 2-second override and one inherits the module-wide 3-second timeout. An independent AWS CLI container first requires those exact deployed Lambda settings. Bruno then invokes both routes and requires API Gateway's `502` internal-error response, proving neither handler reaches its success response before Floci terminates it.
 
 V2 uses API Gateway payload format `2.0`; its fixture reads `event.requestContext.http.method`. V1 retains the payload 1.0 `event.httpMethod` contract. Floci exercises these same event shapes, so the HTTP tests no longer contain a payload-format fallback.
 
@@ -377,7 +384,9 @@ The project is progressing through independently testable vertical slices:
 - [x] Equivalent V2 HTTP API root routes, shared Lambda packaging/IAM/logs, and automatic stage deployment.
 - [x] Self-contained TypeScript packaging and deterministic deployment artifacts.
 - [x] Global and per-handler managed and inline IAM application policies with Floci/Bruno acceptance coverage.
-- [ ] Per-handler logs, timeout, and memory configuration.
+- [x] Module-wide Lambda timeout with per-handler overrides.
+- [x] Module-wide and per-handler Lambda environment variables.
+- [ ] Per-handler log retention and memory configuration.
 - [ ] Per-route JWT, Lambda, Cognito, and IAM authorization.
 - [ ] Nested REST resources, endpoint variants, custom domains, and Route53 aliases.
 - [ ] Real-AWS release integration tests and Terraform Registry publication.

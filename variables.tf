@@ -106,15 +106,26 @@ variable "global_environment_variables" {
 }
 
 variable "handlers" {
-  description = "JavaScript/TypeScript handlers exporting handler, with HTTP method-to-root-path mappings and optional environment variables. Sources are relative to the root Terraform configuration."
+  description = "JavaScript/TypeScript handlers exporting handler, with HTTP method-to-root-path mappings, optional timeout overrides, and optional environment variables. Sources are relative to the root Terraform configuration."
   type = map(object({
     source                = string
     http                  = map(string)
+    timeout               = optional(number)
     policies              = optional(map(string), {})
     inline_policies       = optional(map(string), {})
     environment_variables = optional(map(string), {})
   }))
   default = {}
+
+  validation {
+    condition = alltrue([
+      for handler in values(var.handlers) :
+      handler.timeout == null ? true : (
+        handler.timeout >= 1 && handler.timeout <= 900 && floor(handler.timeout) == handler.timeout
+      )
+    ])
+    error_message = "Handler timeouts must be whole seconds between 1 and 900."
+  }
 
   validation {
     condition = alltrue([
@@ -181,6 +192,18 @@ variable "runtime" {
   type        = string
   default     = "nodejs24.x"
   nullable    = false
+}
+
+variable "timeout" {
+  description = "AWS Lambda timeout in seconds applied to handlers that do not set their own timeout."
+  type        = number
+  default     = 3
+  nullable    = false
+
+  validation {
+    condition     = var.timeout >= 1 && var.timeout <= 900 && floor(var.timeout) == var.timeout
+    error_message = "timeout must be a whole number of seconds between 1 and 900."
+  }
 }
 
 variable "build_directory" {

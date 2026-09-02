@@ -2,6 +2,9 @@
 
 ## 02/09/2026
 
+- Allow handlers to select independent Lambda timeouts, with a module-wide fallback and the existing 3-second default when neither scope is configured.
+- Validate global and per-handler timeout values as whole seconds across AWS Lambda's inclusive 1-900 second range.
+- Exercise mixed deployed timeouts in a dedicated Floci scenario: independently inspect both Lambda configurations, then use Bruno to prove five-second handlers fail through API Gateway at their 2- and 3-second limits.
 - Add sensitive module-wide and handler-specific Lambda environment-variable maps, with handler values overriding matching global keys and no environment block when both maps are empty.
 - Verify shared, overridden and isolated values in a three-handler Floci deployment through independent Lambda inspection and HTTP behaviour before and after a no-drift update.
 
