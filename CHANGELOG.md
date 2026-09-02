@@ -1,5 +1,10 @@
 # Changelog
 
+## 02/09/2026
+
+- Allow handlers to select independent Lambda timeouts, with a module-wide fallback and the existing 3-second default when neither scope is configured.
+- Validate global and per-handler timeout values as whole seconds across AWS Lambda's inclusive 1-900 second range.
+
 ## 01/09/2026
 
 - Allow one module-wide `log_retention_days` setting to control every automatically managed handler log group, while preserving 14 days as the default and Lambda-owned log streams.

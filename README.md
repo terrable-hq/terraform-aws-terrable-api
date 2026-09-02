@@ -67,10 +67,12 @@ module "example_api" {
 
   api_name           = "example-api"
   log_retention_days = 3
+  timeout            = 30
 
   handlers = {
     TestHandler = {
-      source = "./src/Echo.ts"
+      source  = "./src/Echo.ts"
+      timeout = 60
       http = {
         GET  = "/"
         POST = "/"
@@ -144,11 +146,12 @@ V1 handlers receive the method as `event.httpMethod` instead.
 The module uses [`terrable-hq/packager` 0.2.0](https://registry.terraform.io/providers/terrable-hq/packager/0.2.0). `terraform init` installs the provider normally. Its embedded esbuild bundles JavaScript/TypeScript imports into a deterministic ZIP containing CommonJS `index.js`; **Node.js, npm and Rolldown are not required for bundling**. Node.js runs in AWS Lambda, not on the machine running Terraform.
 
 - Export a function named `handler`. Lambdas default to `nodejs24.x` and use `index.handler`, 128 MB memory and a 3-second timeout. Set `runtime` to pass another runtime identifier through to AWS for every handler; Terrable does not maintain an allow-list, so new AWS runtime versions do not require a module release.
+- Set the module-wide `timeout` to change the fallback for every Lambda, or set `handlers.<name>.timeout` for one handler. A handler value takes precedence over the module-wide value. Both accept whole seconds from `1` through AWS Lambda's maximum of `900`; omitting both preserves the 3-second default.
 - Relative handler sources and `build_directory` resolve from the root Terraform configuration. When composing another local module, pass `${path.module}/src/Echo.ts` to locate sources beside that module.
 - Artifacts default to `.terrable/build` (gitignored). Set `build_directory` to a writable absolute or root-relative directory when sources are read-only. Preserve artifacts at the same path between a saved plan and its apply.
 - Changes to imported source files are rebundled and uploaded through Lambda's `source_code_hash`.
 - Install third-party dependencies into `node_modules` before planning. Packager transpiles TypeScript without type-checking and is not a package installer; native addons, extra assets and bundler plugins are not supported by this module.
-- Each Lambda has its own execution role, Terraform-managed `/aws/lambda/<function-name>` log group, and permission to create execution-environment-specific streams and write events only within that group. Set the module-wide `log_retention_days` input to change every handler log group's retention from the 14-day default; application IAM can be added as described below. Environment variables, timeout, and memory configuration are not exposed yet.
+- Each Lambda has its own execution role, Terraform-managed `/aws/lambda/<function-name>` log group, and permission to create execution-environment-specific streams and write events only within that group. Set the module-wide `log_retention_days` input to change every handler log group's retention from the 14-day default; application IAM can be added as described below. Environment variables and memory configuration are not exposed yet.
 - Function and role names are `${api_name}-${handler_name}`; keep the combined name within 64 characters using letters, digits, `_` and `-`.
 
 ### IAM policies
@@ -213,8 +216,9 @@ Inputs:
 | --- | --- | --- | --- |
 | `api_name` | `string` | Yes | Name of the selected API Gateway API. |
 | `api_gateway_v1` | `object({ endpoint_type?, vpc_endpoint_ids?, resource_policy? })` | No | Selects a V1 REST API. Defaults to `REGIONAL`; also supports `EDGE` and `PRIVATE`. Private APIs require endpoint IDs and a JSON resource policy. |
-| `handlers` | `map(object)` | No | Handler sources and HTTP method-to-root-path mappings. Bundled and deployed for V1 or V2. |
+| `handlers` | `map(object)` | No | Handler sources, HTTP method-to-root-path mappings, and optional per-handler timeout overrides. Bundled and deployed for V1 or V2. |
 | `runtime` | `string` | No | AWS Lambda runtime identifier for every handler; defaults to `nodejs24.x`. |
+| `timeout` | `number` | No | Lambda timeout in whole seconds used when a handler has no override; accepts `1`-`900` and defaults to `3`. |
 | `global_policies` | `map(string)` | No | Managed IAM policy ARNs attached to every handler role. |
 | `global_inline_policies` | `map(string)` | No | JSON IAM policy documents added to every handler role. |
 | `build_directory` | `string` | No | Artifact directory; defaults to `.terrable/build`. |
@@ -343,7 +347,8 @@ The project is progressing through independently testable vertical slices:
 - [x] Equivalent V2 HTTP API root routes, shared Lambda packaging/IAM/logs, and automatic stage deployment.
 - [x] Self-contained TypeScript packaging and deterministic deployment artifacts.
 - [x] Global and per-handler managed and inline IAM application policies with Floci/Bruno acceptance coverage.
-- [ ] Per-handler logs, environment, timeout, and memory configuration.
+- [x] Module-wide Lambda timeout with per-handler overrides.
+- [ ] Per-handler logs, environment, and memory configuration.
 - [ ] Per-route JWT, Lambda, Cognito, and IAM authorization.
 - [ ] Nested REST resources, endpoint variants, custom domains, and Route53 aliases.
 - [ ] Real-AWS release integration tests and Terraform Registry publication.

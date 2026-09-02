@@ -87,7 +87,7 @@ resource "aws_lambda_function" "handlers" {
   runtime          = var.runtime
   handler          = "index.handler"
   memory_size      = 128
-  timeout          = 3
+  timeout          = coalesce(each.value.timeout, var.timeout)
   tags             = local.deployment_tags
 
   # Log groups and permissions must exist before the function can be invoked.
