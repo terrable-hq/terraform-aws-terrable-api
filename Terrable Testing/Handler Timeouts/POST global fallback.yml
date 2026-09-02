@@ -15,5 +15,5 @@ runtime:
       value: "502"
 
 settings:
-  timeout: 10000
+  timeout: 30000
   followRedirects: false
