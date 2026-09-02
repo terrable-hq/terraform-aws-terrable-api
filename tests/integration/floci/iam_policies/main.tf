@@ -36,6 +36,11 @@ locals {
   api_name = "terrable-floci-iam-test"
 }
 
+variable "global_environment_value" {
+  type    = string
+  default = "initial"
+}
+
 resource "aws_iam_policy" "global" {
   name = "${local.api_name}-global"
   policy = jsonencode({
@@ -95,6 +100,10 @@ module "subject" {
       }]
     })
   }
+  global_environment_variables = {
+    GLOBAL_ONLY = var.global_environment_value
+    OVERRIDDEN  = "global"
+  }
 
   handlers = {
     One = {
@@ -113,6 +122,10 @@ module "subject" {
           }]
         })
       }
+      environment_variables = {
+        HANDLER_ONLY = "one"
+        OVERRIDDEN   = "one"
+      }
     }
 
     Two = {
@@ -120,6 +133,9 @@ module "subject" {
       http   = { POST = "/" }
       policies = {
         TwoManaged = aws_iam_policy.two.arn
+      }
+      environment_variables = {
+        HANDLER_ONLY = "two"
       }
     }
 
@@ -140,6 +156,10 @@ module "subject" {
             Resource = "*"
           }]
         })
+      }
+      environment_variables = {
+        HANDLER_ONLY = "combined"
+        OVERRIDDEN   = "combined"
       }
     }
   }

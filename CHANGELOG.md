@@ -1,5 +1,10 @@
 # Changelog
 
+## 02/09/2026
+
+- Add sensitive module-wide and handler-specific Lambda environment-variable maps, with handler values overriding matching global keys and no environment block when both maps are empty.
+- Verify shared, overridden and isolated values in a three-handler Floci deployment through independent Lambda inspection and HTTP behaviour before and after a no-drift update.
+
 ## 01/09/2026
 
 - Allow one module-wide `log_retention_days` setting to control every automatically managed handler log group, while preserving 14 days as the default and Lambda-owned log streams.

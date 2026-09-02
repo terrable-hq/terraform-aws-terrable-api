@@ -16,6 +16,15 @@ runtime:
     - expression: res.body.handler
       operator: eq
       value: Two
+    - expression: res.body.environment.globalOnly
+      operator: eq
+      value: "{{expected_prefix}}"
+    - expression: res.body.environment.handlerOnly
+      operator: eq
+      value: two
+    - expression: res.body.environment.overridden
+      operator: eq
+      value: global
     - expression: res.body.access.globalManaged
       operator: eq
       value: "true"
