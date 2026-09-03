@@ -18,6 +18,57 @@ locals {
 
   api_gateway_v1_routes = var.api_gateway_v1 != null ? local.http_routes : {}
   api_gateway_v2_routes = var.api_gateway_v1 == null ? local.http_routes : {}
+
+  api_gateway_v1_deployment_routes = {
+    for key, integration in aws_api_gateway_integration.routes : key => {
+      rest_api_id             = integration.rest_api_id
+      resource_id             = integration.resource_id
+      http_method             = integration.http_method
+      authorization           = aws_api_gateway_method.routes[key].authorization
+      integration_http_method = integration.integration_http_method
+      type                    = integration.type
+      uri                     = integration.uri
+    }
+  }
+
+  cors = var.cors == null ? null : {
+    allow_origins     = distinct(var.cors.allow_origins)
+    allow_methods     = distinct([for method in var.cors.allow_methods : upper(method)])
+    allow_headers     = distinct(var.cors.allow_headers)
+    expose_headers    = distinct(var.cors.expose_headers)
+    allow_credentials = var.cors.allow_credentials
+    max_age           = var.cors.max_age
+  }
+
+  cors_preflight_response_parameters = local.cors == null ? {} : merge(
+    {
+      "method.response.header.Access-Control-Allow-Headers" = true
+      "method.response.header.Access-Control-Allow-Methods" = true
+      "method.response.header.Access-Control-Allow-Origin"  = true
+      "method.response.header.Access-Control-Max-Age"       = true
+    },
+    local.cors.allow_credentials ? {
+      "method.response.header.Access-Control-Allow-Credentials" = true
+    } : {},
+    length(local.cors.expose_headers) > 0 ? {
+      "method.response.header.Access-Control-Expose-Headers" = true
+    } : {}
+  )
+
+  cors_preflight_integration_response_parameters = local.cors == null ? {} : merge(
+    {
+      "method.response.header.Access-Control-Allow-Headers" = "'${join(",", local.cors.allow_headers)}'"
+      "method.response.header.Access-Control-Allow-Methods" = "'${join(",", local.cors.allow_methods)}'"
+      "method.response.header.Access-Control-Allow-Origin"  = "'${local.cors.allow_origins[0]}'"
+      "method.response.header.Access-Control-Max-Age"       = "'${local.cors.max_age}'"
+    },
+    local.cors.allow_credentials ? {
+      "method.response.header.Access-Control-Allow-Credentials" = "'true'"
+    } : {},
+    length(local.cors.expose_headers) > 0 ? {
+      "method.response.header.Access-Control-Expose-Headers" = "'${join(",", local.cors.expose_headers)}'"
+    } : {}
+  )
 }
 
 moved {
@@ -31,6 +82,19 @@ resource "aws_apigatewayv2_api" "this" {
   name          = var.api_name
   protocol_type = "HTTP"
   tags          = local.deployment_tags
+
+  dynamic "cors_configuration" {
+    for_each = local.cors == null ? [] : [local.cors]
+
+    content {
+      allow_origins     = cors_configuration.value.allow_origins
+      allow_methods     = cors_configuration.value.allow_methods
+      allow_headers     = cors_configuration.value.allow_headers
+      expose_headers    = cors_configuration.value.expose_headers
+      allow_credentials = cors_configuration.value.allow_credentials
+      max_age           = cors_configuration.value.max_age
+    }
+  }
 }
 
 resource "aws_api_gateway_rest_api" "this" {
@@ -71,7 +135,7 @@ resource "aws_lambda_permission" "routes" {
 }
 
 resource "aws_api_gateway_deployment" "this" {
-  count = length(local.api_gateway_v1_routes) > 0 ? 1 : 0
+  count = length(local.api_gateway_v1_routes) > 0 || (var.api_gateway_v1 != null && local.cors != null) ? 1 : 0
 
   rest_api_id = aws_api_gateway_rest_api.this[0].id
   # REST deployments are snapshots: route edits must produce a fresh deployment,
@@ -79,20 +143,13 @@ resource "aws_api_gateway_deployment" "this" {
   # Hash only configured fields; computed metadata can settle during refresh and
   # must not cause a replacement immediately after a successful deployment.
   triggers = {
-    redeployment = sha1(jsonencode({
-      for key, integration in aws_api_gateway_integration.routes : key => {
-        rest_api_id             = integration.rest_api_id
-        resource_id             = integration.resource_id
-        http_method             = integration.http_method
-        authorization           = aws_api_gateway_method.routes[key].authorization
-        integration_http_method = integration.integration_http_method
-        type                    = integration.type
-        uri                     = integration.uri
-      }
+    redeployment = sha1(local.cors == null ? jsonencode(local.api_gateway_v1_deployment_routes) : jsonencode({
+      routes = local.api_gateway_v1_deployment_routes
+      cors   = local.cors
     }))
   }
 
-  depends_on = [aws_lambda_permission.routes]
+  depends_on = [aws_lambda_permission.routes, aws_api_gateway_integration_response.cors_preflight]
 
   lifecycle {
     create_before_destroy = true
@@ -100,7 +157,7 @@ resource "aws_api_gateway_deployment" "this" {
 }
 
 resource "aws_api_gateway_stage" "this" {
-  count = length(local.api_gateway_v1_routes) > 0 ? 1 : 0
+  count = length(local.api_gateway_v1_routes) > 0 || (var.api_gateway_v1 != null && local.cors != null) ? 1 : 0
 
   rest_api_id   = aws_api_gateway_rest_api.this[0].id
   deployment_id = aws_api_gateway_deployment.this[0].id
@@ -115,4 +172,51 @@ resource "aws_api_gateway_method" "routes" {
   resource_id   = aws_api_gateway_rest_api.this[0].root_resource_id
   http_method   = each.value.method
   authorization = "NONE"
+}
+
+resource "aws_api_gateway_method" "cors_preflight" {
+  count = var.api_gateway_v1 != null && local.cors != null ? 1 : 0
+
+  rest_api_id   = aws_api_gateway_rest_api.this[0].id
+  resource_id   = aws_api_gateway_rest_api.this[0].root_resource_id
+  http_method   = "OPTIONS"
+  authorization = "NONE"
+}
+
+resource "aws_api_gateway_method_response" "cors_preflight" {
+  count = var.api_gateway_v1 != null && local.cors != null ? 1 : 0
+
+  rest_api_id         = aws_api_gateway_rest_api.this[0].id
+  resource_id         = aws_api_gateway_rest_api.this[0].root_resource_id
+  http_method         = aws_api_gateway_method.cors_preflight[0].http_method
+  status_code         = "200"
+  response_parameters = local.cors_preflight_response_parameters
+}
+
+resource "aws_api_gateway_integration" "cors_preflight" {
+  count = var.api_gateway_v1 != null && local.cors != null ? 1 : 0
+
+  rest_api_id          = aws_api_gateway_rest_api.this[0].id
+  resource_id          = aws_api_gateway_rest_api.this[0].root_resource_id
+  http_method          = aws_api_gateway_method.cors_preflight[0].http_method
+  type                 = "MOCK"
+  passthrough_behavior = "NEVER"
+  content_handling     = "CONVERT_TO_TEXT"
+
+  request_templates = {
+    "application/json" = jsonencode({ statusCode = 200 })
+  }
+}
+
+resource "aws_api_gateway_integration_response" "cors_preflight" {
+  count = var.api_gateway_v1 != null && local.cors != null ? 1 : 0
+
+  rest_api_id         = aws_api_gateway_rest_api.this[0].id
+  resource_id         = aws_api_gateway_rest_api.this[0].root_resource_id
+  http_method         = aws_api_gateway_method.cors_preflight[0].http_method
+  status_code         = aws_api_gateway_method_response.cors_preflight[0].status_code
+  content_handling    = "CONVERT_TO_TEXT"
+  response_parameters = local.cors_preflight_integration_response_parameters
+
+  depends_on = [aws_api_gateway_integration.cors_preflight]
 }

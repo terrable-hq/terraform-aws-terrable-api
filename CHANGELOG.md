@@ -5,6 +5,8 @@
 - Allow callers to choose either a module-managed DNS-validated ACM certificate or an existing certificate ARN, with validation that prevents mixed or empty modes.
 - Create managed certificate validation records only in an explicitly selected caller-owned Route53 zone, apply deployment tags, and expose the certificate ARN and managed domain name for later custom-domain configuration.
 - Add focused Terraform contracts plus an opt-in real-AWS lifecycle that independently verifies ACM issuance and the Route53 validation CNAME, requires a no-drift plan, and cleans up the deployed resources.
+- Add one shared CORS policy for V2 HTTP and V1 REST APIs, covering origins, methods, request and exposed headers, credentials, and preflight cache age while preserving omission behavior.
+- Configure native V2 CORS and managed V1 root preflight responses; document Lambda proxy response ownership and verify the supported Floci control-plane and HTTP behavior through AWS CLI and Bruno.
 
 ## 02/09/2026
 

@@ -5,7 +5,7 @@ set -euo pipefail
 terrable_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ $# -gt 1 ]]; then
-  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge|handler-timeouts|iam-policies]" >&2
+  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge|rest-api-cors|handler-timeouts|iam-policies]" >&2
   exit 2
 fi
 terrable_scenario="${1:-all}"
@@ -16,12 +16,14 @@ case "$terrable_scenario" in
     bash "$0" http-api
     bash "$0" rest-api-regional
     bash "$0" rest-api-edge
+    bash "$0" rest-api-cors
     bash "$0" handler-timeouts
     exec bash "$0" iam-policies
     ;;
   http-api) terrable_fixture=http_api ;;
   rest-api-regional) terrable_fixture=api_gateway; terrable_endpoint_type=REGIONAL ;;
   rest-api-edge) terrable_fixture=api_gateway; terrable_endpoint_type=EDGE ;;
+  rest-api-cors) terrable_fixture=api_gateway; terrable_endpoint_type=REGIONAL ;;
   handler-timeouts) terrable_fixture=handler_timeouts ;;
   iam-policies) terrable_fixture=iam_policies ;;
   *) echo "Unknown integration scenario: $terrable_scenario" >&2; exit 2 ;;
@@ -80,6 +82,9 @@ terrable_environment_args=()
 if [[ "$terrable_fixture" == api_gateway ]]; then
   terrable_endpoint_args+=(--env TF_VAR_endpoint_type="$terrable_endpoint_type")
 fi
+if [[ "$terrable_scenario" == rest-api-cors ]]; then
+  terrable_endpoint_args+=(--env TF_VAR_cors_enabled=true)
+fi
 
 # Floci launches the real Lambda runtime through the local engine's Docker API.
 # For remote Podman this path belongs to the VM, not the macOS host.
@@ -111,11 +116,13 @@ fi
 
 # Copy only the sources owned by each scenario into its disposable state volume.
 case "$terrable_scenario" in
-  http-api|rest-api-regional|rest-api-edge)
+  http-api|rest-api-regional|rest-api-edge|rest-api-cors)
     mkdir "$terrable_state_dir/src"
     cp "$terrable_root/tests/integration/floci/api_gateway/src/"*.ts "$terrable_state_dir/src/"
     if [[ "$terrable_scenario" == http-api ]]; then
       cp "$terrable_root/tests/integration/floci/http_api/Echo.ts" "$terrable_state_dir/src/Echo.ts"
+    elif [[ "$terrable_scenario" == rest-api-cors ]]; then
+      cp "$terrable_root/tests/integration/floci/api_gateway/src/CorsEcho.ts" "$terrable_state_dir/src/Echo.ts"
     fi
     ;;
   handler-timeouts)
@@ -369,6 +376,27 @@ if [[ "$terrable_observed_type" != "$terrable_expected_type" ]]; then
   echo "AWS CLI returned API type '$terrable_observed_type'; expected '$terrable_expected_type'." >&2
   exit 1
 fi
+
+if [[ "$terrable_scenario" == http-api ]]; then
+  terrable_cors_description="$(
+    run_aws \
+      apigatewayv2 get-api \
+      --api-id "$terrable_api_id" \
+      --endpoint-url http://floci:4566 \
+      --query '[join(`,`,CorsConfiguration.AllowOrigins),join(`,`,sort(CorsConfiguration.AllowMethods)),join(`,`,sort(CorsConfiguration.AllowHeaders)),join(`,`,CorsConfiguration.ExposeHeaders),CorsConfiguration.MaxAge,CorsConfiguration.AllowCredentials]' \
+      --output text
+  )"
+  read -r terrable_cors_origins terrable_cors_methods terrable_cors_headers terrable_cors_exposed terrable_cors_max_age terrable_cors_credentials <<< "$terrable_cors_description"
+  if [[ "$terrable_cors_origins" != "https://app.example" ||
+    "$terrable_cors_methods" != "GET,OPTIONS,POST,PUT" ||
+    "$terrable_cors_headers" != "content-type,x-request-id" ||
+    "$terrable_cors_exposed" != "x-request-id" ||
+    "$terrable_cors_max_age" != "7200" ||
+    "$terrable_cors_credentials" != "True" ]]; then
+    echo "Unexpected V2 CORS configuration: $terrable_cors_description" >&2
+    exit 1
+  fi
+fi
 record_phase control_plane
 
 if [[ "$terrable_scenario" == handler-timeouts ]]; then
@@ -418,14 +446,28 @@ else
   # Verify the API from a consumer's point of view. The stored collection calls
   # GET, POST and PUT and checks their status and complete response bodies.
   run_bruno "API Gateway V1" bundled
+  if [[ "$terrable_scenario" == rest-api-cors ]]; then
+    run_bruno "CORS V1" bundled
+  fi
   record_phase initial_http
 
-  # A changed imported source file must change the behaviour after the next apply.
-  cp "$terrable_root/tests/integration/floci/api_gateway/updated-message.ts" "$terrable_state_dir/src/message.ts"
-  run_terraform apply -auto-approve -input=false -no-color
-  record_phase source_update
-  run_bruno "API Gateway V1" updated
-  record_phase updated_http
+  if [[ "$terrable_scenario" != rest-api-cors ]]; then
+    # A changed imported source file must change the behaviour after the next apply.
+    cp "$terrable_root/tests/integration/floci/api_gateway/updated-message.ts" "$terrable_state_dir/src/message.ts"
+    run_terraform apply -auto-approve -input=false -no-color
+    record_phase source_update
+    run_bruno "API Gateway V1" updated
+    record_phase updated_http
+  fi
+fi
+
+if [[ "$terrable_scenario" == rest-api-cors ]]; then
+  # Floci 1.7.0 cannot delete preflight response resources directly. This state
+  # is disposable; let deletion of the parent REST API remove those children.
+  run_terraform state rm \
+    -backup=/state/terraform.tfstate.backup \
+    'module.subject_v1.aws_api_gateway_integration_response.cors_preflight[0]' \
+    'module.subject_v1.aws_api_gateway_method_response.cors_preflight[0]'
 fi
 
 run_terraform destroy \
@@ -440,6 +482,8 @@ if [[ "$terrable_scenario" == handler-timeouts ]]; then
   echo "Verified $terrable_scenario through independent Lambda configuration, Bruno timeout behaviour, and destroy."
 elif [[ "$terrable_scenario" == iam-policies ]]; then
   echo "Verified $terrable_scenario through independent role/environment inspection, Bruno behaviour before and after an environment update, no drift, and destroy."
+elif [[ "$terrable_scenario" == rest-api-cors ]]; then
+  echo "Verified $terrable_scenario through HTTP preflight and actual-response behaviour, then destroy."
 else
   echo "Verified $terrable_scenario through HTTP behaviour before and after a source update, then destroy."
 fi
