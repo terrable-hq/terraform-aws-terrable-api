@@ -89,6 +89,50 @@ V2 routes are published automatically to the `$default` stage, so `api_endpoint`
 
 Set `api_gateway_v1 = {}` in the same module block to use a Regional V1 REST API instead. V1 routes are published to the named `default` stage and `api_endpoint` includes `/default`. Packaging, runtime settings, IAM and logs are shared between both versions.
 
+### Cross-origin requests
+
+Set `cors` to give the selected API an explicit cross-origin resource sharing policy:
+
+```hcl
+module "api" {
+  source = "../path/to/terrable"
+
+  api_name = "example"
+  cors = {
+    allow_origins     = ["https://app.example"]
+    allow_methods     = ["GET", "POST", "OPTIONS"]
+    allow_headers     = ["authorization", "content-type"]
+    expose_headers    = ["x-request-id"]
+    allow_credentials = true
+    max_age           = 7200
+  }
+
+  handlers = {
+    TestHandler = {
+      source = "./src/Echo.ts"
+      http   = { GET = "/" }
+    }
+  }
+}
+```
+
+V2 HTTP APIs pass the complete policy to API Gateway's native CORS configuration. API Gateway answers preflight requests and adds the configured headers to integration responses. Multiple exact origins and API Gateway's `http://*` and `https://*` prefix patterns are supported.
+
+V1 REST APIs instead receive an unauthenticated root `OPTIONS` method with a mock `200` integration. A REST preflight response can return only one valid static `Access-Control-Allow-Origin`, so V1 rejects multiple origins. Because Terrable's ordinary V1 methods use Lambda proxy integrations, each handler must also return the appropriate CORS headers on its actual responses; API Gateway has no integration response in which Terrable can inject them. For example:
+
+```typescript
+return {
+  statusCode: 200,
+  headers: {
+    "access-control-allow-origin": "https://app.example",
+    "access-control-allow-credentials": "true",
+  },
+  body: "ok",
+};
+```
+
+`allow_origins` is required. The remaining fields default to the common API methods, AWS request headers, no exposed headers, credentials disabled, and a 3600-second preflight cache. Credentials cannot be combined with the `*` origin, and `max_age` must be between 0 and 86400 seconds. A V1 handler cannot define its own root `OPTIONS` route when `cors` is set because Terrable owns that managed preflight method. Omitting `cors` creates no CORS resources and preserves the previous API and deployment behavior.
+
 V1 REST APIs support `REGIONAL`, `EDGE`, and `PRIVATE` endpoints. `REGIONAL` remains the default; select an edge-optimized public endpoint explicitly:
 
 ```hcl
@@ -285,6 +329,7 @@ Inputs:
 | `api_name` | `string` | Yes | Name of the selected API Gateway API. |
 | `acm_certificate` | `object({ existing_arn?, managed? })` | No | Choose an existing ACM certificate ARN or manage one DNS-validated certificate with `managed.domain_name` and `managed.hosted_zone_id`. The modes are mutually exclusive. |
 | `api_gateway_v1` | `object({ endpoint_type?, vpc_endpoint_ids?, resource_policy? })` | No | Selects a V1 REST API. Defaults to `REGIONAL`; also supports `EDGE` and `PRIVATE`. Private APIs require endpoint IDs and a JSON resource policy. |
+| `cors` | `object({ allow_origins, allow_methods?, allow_headers?, expose_headers?, allow_credentials?, max_age? })` | No | Cross-origin policy. V2 uses native API CORS; V1 creates a root preflight response and requires proxy handlers to return actual-response headers. |
 | `handlers` | `map(object)` | No | Handler sources, HTTP method-to-root-path mappings, optional per-handler timeout overrides, and optional handler-specific environment variables. Bundled and deployed for V1 or V2. |
 | `runtime` | `string` | No | AWS Lambda runtime identifier for every handler; defaults to `nodejs24.x`. |
 | `timeout` | `number` | No | Lambda timeout in whole seconds used when a handler has no override; accepts `1`-`900` and defaults to `3`. |
@@ -327,7 +372,7 @@ The Floci test mounts the engine's Docker-compatible socket so it can launch rea
 # Fast Terraform contract tests with mocked providers
 make test
 
-# Deploy API, timeout, and IAM scenarios through Floci and Bruno, then tear them down
+# Deploy API, CORS, timeout, and IAM scenarios through Floci and Bruno, then tear them down
 make test-floci
 
 # Verify signed provider checksums for Linux AMD64 and ARM64 containers
@@ -337,13 +382,13 @@ make test-locks
 make test-all
 ```
 
-Run one integration scenario with `./scripts/test-floci.sh http-api`, `./scripts/test-floci.sh rest-api-regional`, `./scripts/test-floci.sh rest-api-edge`, `./scripts/test-floci.sh handler-timeouts`, or `./scripts/test-floci.sh iam-policies`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+Run one integration scenario with `./scripts/test-floci.sh http-api`, `./scripts/test-floci.sh rest-api-regional`, `./scripts/test-floci.sh rest-api-edge`, `./scripts/test-floci.sh rest-api-cors`, `./scripts/test-floci.sh handler-timeouts`, or `./scripts/test-floci.sh iam-policies`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
 
 ### Continuous integration
 
-The `Test` workflow runs Terraform tests, provider-lock verification and a five-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, handler timeouts, and IAM policies. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno GET/POST/PUT checks, update an imported source file, verify the changed responses, and destroy the deployment. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
+The `Test` workflow runs Terraform tests, provider-lock verification and a six-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, V1 CORS, handler timeouts, and IAM policies. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno checks, and destroy the deployment. The ordinary API scenarios also update an imported source file and verify the changed responses. The CORS scenario invokes the managed V1 preflight and verifies actual proxy-response headers; the V2 scenario independently inspects the complete native CORS policy. Floci 1.7.0 persists V2 CORS but does not implement its native preflight response, and its V1 data plane routes the mock preflight but omits configured integration-response headers, so exact header mappings remain covered by Terraform contract tests. Floci also cannot delete preflight response resources directly, so the disposable CORS fixture forgets those children immediately before destroy and relies on parent REST API deletion to remove them. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
 
-`make test-floci` runs all five scenarios sequentially locally. Provider caching is optional:
+`make test-floci` runs all six scenarios sequentially locally. Provider caching is optional:
 
 ```shell
 TERRABLE_PROVIDER_CACHE_DIR="$PWD/.terrable/provider-cache" make test-floci
@@ -444,6 +489,7 @@ The project is progressing through independently testable vertical slices:
 - [x] Module-wide Lambda timeout with per-handler overrides.
 - [x] Module-wide and per-handler Lambda environment variables.
 - [x] Managed DNS-validated or caller-owned existing ACM certificates.
+- [x] Native V2 and managed V1 CORS preflight configuration, with explicit Lambda proxy response ownership for V1.
 - [ ] Per-handler log retention and memory configuration.
 - [ ] Per-route JWT, Lambda, Cognito, and IAM authorization.
 - [ ] Nested REST resources, custom domains, and Route53 API aliases.

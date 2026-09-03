@@ -37,6 +37,15 @@ module "subject" {
 
   api_name = "terrable-floci-test"
 
+  cors = {
+    allow_origins     = ["https://app.example"]
+    allow_methods     = ["GET", "POST", "PUT", "OPTIONS"]
+    allow_headers     = ["content-type", "x-request-id"]
+    expose_headers    = ["x-request-id"]
+    allow_credentials = true
+    max_age           = 7200
+  }
+
   # Floci does not implement Resource Groups or persist all service tags.
   deployment_grouping_enabled = false
 

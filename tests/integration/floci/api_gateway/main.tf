@@ -37,6 +37,11 @@ variable "endpoint_type" {
   default = "REGIONAL"
 }
 
+variable "cors_enabled" {
+  type    = bool
+  default = false
+}
+
 module "subject_v1" {
   source = "../../../.."
 
@@ -44,6 +49,14 @@ module "subject_v1" {
   api_gateway_v1 = {
     endpoint_type = var.endpoint_type
   }
+  cors = var.cors_enabled ? {
+    allow_origins     = ["https://app.example"]
+    allow_methods     = ["GET", "POST", "PUT", "OPTIONS"]
+    allow_headers     = ["content-type", "x-request-id"]
+    expose_headers    = ["x-request-id"]
+    allow_credentials = true
+    max_age           = 7200
+  } : null
   build_directory = "/state/build"
 
   # Floci does not implement Resource Groups or persist all service tags.

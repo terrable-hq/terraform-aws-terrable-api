@@ -102,6 +102,67 @@ variable "api_gateway_v1" {
   }
 }
 
+variable "cors" {
+  description = "Cross-origin resource sharing policy for the selected API. V2 applies it natively; V1 creates a root OPTIONS preflight response, while Lambda proxy handlers remain responsible for actual-response headers."
+  type = object({
+    allow_origins     = list(string)
+    allow_methods     = optional(list(string), ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"])
+    allow_headers     = optional(list(string), ["Content-Type", "X-Amz-Date", "Authorization", "X-Api-Key", "X-Amz-Security-Token"])
+    expose_headers    = optional(list(string), [])
+    allow_credentials = optional(bool, false)
+    max_age           = optional(number, 3600)
+  })
+  default = null
+
+  validation {
+    condition = var.cors == null ? true : (
+      length(var.cors.allow_origins) > 0 &&
+      length(var.cors.allow_methods) > 0
+    )
+    error_message = "cors.allow_origins and cors.allow_methods must each contain at least one value."
+  }
+
+  validation {
+    condition = var.cors == null ? true : alltrue([
+      for method in var.cors.allow_methods :
+      contains(["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "*"], upper(method))
+    ])
+    error_message = "cors.allow_methods values must be DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, or *."
+  }
+
+  validation {
+    condition = var.cors == null ? true : (
+      !var.cors.allow_credentials || !contains(var.cors.allow_origins, "*")
+    )
+    error_message = "cors.allow_credentials cannot be true when cors.allow_origins contains *."
+  }
+
+  validation {
+    condition = var.cors == null ? true : (
+      var.api_gateway_v1 == null || length(distinct(var.cors.allow_origins)) == 1
+    )
+    error_message = "API Gateway V1 preflight responses support exactly one static CORS origin; use V2 for multiple origins."
+  }
+
+  validation {
+    condition = var.cors == null ? true : (
+      var.cors.max_age >= 0 && var.cors.max_age <= 86400
+    )
+    error_message = "cors.max_age must be between 0 and 86400 seconds."
+  }
+
+  validation {
+    condition = var.cors == null ? true : (
+      var.api_gateway_v1 == null ? true : alltrue(flatten([
+        for handler in values(var.handlers) : [
+          for method in keys(handler.http) : upper(method) != "OPTIONS"
+        ]
+      ]))
+    )
+    error_message = "API Gateway V1 handlers cannot declare OPTIONS routes when cors is configured because Terrable owns the managed preflight response."
+  }
+}
+
 variable "global_policies" {
   description = "Managed IAM policy ARNs to attach to every handler execution role. Map keys identify policies in configuration."
   type        = map(string)
