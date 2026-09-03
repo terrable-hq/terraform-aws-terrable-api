@@ -141,6 +141,41 @@ export async function handler(event: Event) {
 
 V1 handlers receive the method as `event.httpMethod` instead.
 
+### ACM certificates
+
+Terrable can manage one DNS-validated ACM certificate for a future custom API domain. Supply the exact domain name and the ID of its caller-owned public Route53 hosted zone; Terrable requests the certificate, creates its validation CNAME, waits for ACM to issue it, and exposes the validated ARN:
+
+```hcl
+module "api" {
+  source = "../path/to/terrable"
+
+  api_name = "example-api"
+  acm_certificate = {
+    managed = {
+      domain_name    = "api.example.com"
+      hosted_zone_id = "Z0123456789ABC"
+    }
+  }
+}
+```
+
+Terrable deliberately requires `hosted_zone_id`; it does not infer a parent zone from the domain name. The managed certificate receives the deployment tags and uses the module's AWS provider Region. Regional API Gateway domains require a certificate in the API Region. Edge-optimized REST domains require a certificate in `us-east-1`, so use an existing ARN from a separately configured provider when the API itself is deployed elsewhere.
+
+To retain ownership of the certificate outside this module, pass its ARN instead:
+
+```hcl
+module "api" {
+  source = "../path/to/terrable"
+
+  api_name = "example-api"
+  acm_certificate = {
+    existing_arn = aws_acm_certificate.api.arn
+  }
+}
+```
+
+Managed and existing modes are mutually exclusive. `acm_certificate_arn` returns the issued managed ARN or the existing ARN; `acm_certificate_domain_name` returns the configured managed name and is `null` for existing certificates. This slice manages certificate ownership only. It does not yet create an API Gateway custom domain, API mapping, or Route53 API alias.
+
 ### Lambda packaging
 
 The module uses [`terrable-hq/packager` 0.2.0](https://registry.terraform.io/providers/terrable-hq/packager/0.2.0). `terraform init` installs the provider normally. Its embedded esbuild bundles JavaScript/TypeScript imports into a deterministic ZIP containing CommonJS `index.js`; **Node.js, npm and Rolldown are not required for bundling**. Node.js runs in AWS Lambda, not on the machine running Terraform.
@@ -248,6 +283,7 @@ Inputs:
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
 | `api_name` | `string` | Yes | Name of the selected API Gateway API. |
+| `acm_certificate` | `object({ existing_arn?, managed? })` | No | Choose an existing ACM certificate ARN or manage one DNS-validated certificate with `managed.domain_name` and `managed.hosted_zone_id`. The modes are mutually exclusive. |
 | `api_gateway_v1` | `object({ endpoint_type?, vpc_endpoint_ids?, resource_policy? })` | No | Selects a V1 REST API. Defaults to `REGIONAL`; also supports `EDGE` and `PRIVATE`. Private APIs require endpoint IDs and a JSON resource policy. |
 | `handlers` | `map(object)` | No | Handler sources, HTTP method-to-root-path mappings, optional per-handler timeout overrides, and optional handler-specific environment variables. Bundled and deployed for V1 or V2. |
 | `runtime` | `string` | No | AWS Lambda runtime identifier for every handler; defaults to `nodejs24.x`. |
@@ -267,6 +303,8 @@ Outputs:
 | `api_id` | API Gateway API ID. |
 | `api_endpoint` | V1 `default` stage URL, or the V2 API endpoint. `null` for V1 without routes; V2 retains its endpoint but is not callable without routes. |
 | `execution_arn` | API Gateway execution ARN. |
+| `acm_certificate_arn` | Validated managed ACM certificate ARN or caller-supplied existing ARN; `null` when omitted. |
+| `acm_certificate_domain_name` | Managed certificate domain name; `null` for existing certificates and when omitted. |
 | `resource_group_name` | Name of the deployment's AWS Resource Group. |
 | `resource_group_arn` | ARN of the deployment's AWS Resource Group. |
 
@@ -315,12 +353,13 @@ Each scenario owns its emulator, network, state, source copy, build artifacts an
 
 ### Provider lock files
 
-The root and all four Floci fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
+The root, four Floci fixtures, and opt-in real-AWS ACM fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
 
 After changing provider versions, regenerate the platform checksums and synchronise the fixture:
 
 ```shell
 ./scripts/terraform.sh providers lock -platform=linux_amd64 -platform=linux_arm64
+cp .terraform.lock.hcl tests/integration/aws/acm/.terraform.lock.hcl
 cp .terraform.lock.hcl tests/integration/floci/api_gateway/.terraform.lock.hcl
 cp .terraform.lock.hcl tests/integration/floci/handler_timeouts/.terraform.lock.hcl
 cp .terraform.lock.hcl tests/integration/floci/http_api/.terraform.lock.hcl
@@ -352,6 +391,24 @@ The handler-timeouts scenario deploys two V2 handlers that each wait five second
 V2 uses API Gateway payload format `2.0`; its fixture reads `event.requestContext.http.method`. V1 retains the payload 1.0 `event.httpMethod` contract. Floci exercises these same event shapes, so the HTTP tests no longer contain a payload-format fallback.
 
 The fixtures intentionally use a relative local module source to test this checkout. Floci is useful behavioural evidence but does not prove complete AWS service parity, edge-optimized routing, or private VPC reachability. Private endpoint invocation and public endpoint migration checks still require future focused acceptance.
+
+### Real-AWS ACM acceptance
+
+ACM and Route53 are outside Floci's service surface. An opt-in real-AWS lifecycle requests and validates a certificate, passes its ARN through a second module instance in existing-certificate mode, independently reads the issued certificate and validation CNAME through the AWS CLI, requires an empty follow-up plan, and destroys both APIs, the CNAME, and certificate on exit.
+
+Use a dedicated test subdomain in a public Route53 hosted zone and short-lived AWS credentials with ACM, Route53, API Gateway, and tagging permissions:
+
+```shell
+AWS_ACCESS_KEY_ID=... \
+AWS_SECRET_ACCESS_KEY=... \
+AWS_SESSION_TOKEN=... \
+AWS_REGION=eu-west-2 \
+TERRABLE_TEST_DOMAIN_NAME=terrable-acm.example.com \
+TERRABLE_TEST_HOSTED_ZONE_ID=Z0123456789ABC \
+make test-aws-acm
+```
+
+The command can wait several minutes for DNS validation. It is intentionally excluded from `make test-all` and pull-request CI because it creates real AWS resources and needs caller-owned credentials and DNS.
 
 JUnit reports are retained beneath `.terrable/test-results/floci/<scenario>/`. The disposable test does not publish host ports or leave the API running.
 
@@ -386,9 +443,10 @@ The project is progressing through independently testable vertical slices:
 - [x] Global and per-handler managed and inline IAM application policies with Floci/Bruno acceptance coverage.
 - [x] Module-wide Lambda timeout with per-handler overrides.
 - [x] Module-wide and per-handler Lambda environment variables.
+- [x] Managed DNS-validated or caller-owned existing ACM certificates.
 - [ ] Per-handler log retention and memory configuration.
 - [ ] Per-route JWT, Lambda, Cognito, and IAM authorization.
-- [ ] Nested REST resources, endpoint variants, custom domains, and Route53 aliases.
+- [ ] Nested REST resources, custom domains, and Route53 API aliases.
 - [ ] Real-AWS release integration tests and Terraform Registry publication.
 
 Notable changes are tracked in [CHANGELOG.md](CHANGELOG.md).

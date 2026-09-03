@@ -1,5 +1,11 @@
 # Changelog
 
+## 03/09/2026
+
+- Allow callers to choose either a module-managed DNS-validated ACM certificate or an existing certificate ARN, with validation that prevents mixed or empty modes.
+- Create managed certificate validation records only in an explicitly selected caller-owned Route53 zone, apply deployment tags, and expose the certificate ARN and managed domain name for later custom-domain configuration.
+- Add focused Terraform contracts plus an opt-in real-AWS lifecycle that independently verifies ACM issuance and the Route53 validation CNAME, requires a no-drift plan, and cleans up the deployed resources.
+
 ## 02/09/2026
 
 - Allow handlers to select independent Lambda timeouts, with a module-wide fallback and the existing 3-second default when neither scope is configured.

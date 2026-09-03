@@ -19,6 +19,20 @@ output "execution_arn" {
   ) : aws_apigatewayv2_api.this[0].execution_arn
 }
 
+output "acm_certificate_arn" {
+  description = "ARN of the validated managed ACM certificate or the caller-supplied existing certificate; null when certificate configuration is omitted."
+  value = var.acm_certificate == null ? null : (
+    var.acm_certificate.existing_arn != null ?
+    var.acm_certificate.existing_arn :
+    aws_acm_certificate_validation.this[0].certificate_arn
+  )
+}
+
+output "acm_certificate_domain_name" {
+  description = "Domain name of the managed ACM certificate; null for existing certificates and when certificate configuration is omitted."
+  value       = try(var.acm_certificate.managed.domain_name, null)
+}
+
 output "resource_group_name" {
   description = "Name of the AWS Resource Group containing the deployment's supported resources."
   value       = one(aws_resourcegroups_group.this[*].name)

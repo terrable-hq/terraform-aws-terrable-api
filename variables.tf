@@ -22,6 +22,43 @@ variable "deployment_grouping_enabled" {
   nullable    = false
 }
 
+variable "acm_certificate" {
+  description = "Optional ACM certificate configuration. Choose exactly one mode: supply an existing certificate ARN, or manage a DNS-validated certificate in a caller-selected Route53 hosted zone."
+  type = object({
+    existing_arn = optional(string)
+    managed = optional(object({
+      domain_name    = string
+      hosted_zone_id = string
+    }))
+  })
+  default = null
+
+  validation {
+    condition = var.acm_certificate == null ? true : (
+      (var.acm_certificate.existing_arn != null) != (var.acm_certificate.managed != null)
+    )
+    error_message = "acm_certificate must set exactly one of existing_arn or managed."
+  }
+
+  validation {
+    condition = var.acm_certificate == null ? true : (
+      var.acm_certificate.existing_arn == null ? true :
+      can(regex("^arn:[^:]+:acm:[a-z0-9-]+:[0-9]{12}:certificate/[0-9A-Za-z-]+$", var.acm_certificate.existing_arn))
+    )
+    error_message = "acm_certificate.existing_arn must be an ACM certificate ARN."
+  }
+
+  validation {
+    condition = var.acm_certificate == null ? true : (
+      var.acm_certificate.managed == null ? true : (
+        trimspace(var.acm_certificate.managed.domain_name) != "" &&
+        trimspace(var.acm_certificate.managed.hosted_zone_id) != ""
+      )
+    )
+    error_message = "Managed ACM certificates require non-empty domain_name and hosted_zone_id values."
+  }
+}
+
 variable "api_gateway_v1" {
   description = "Selects an API Gateway V1 REST API and configures its endpoint. PRIVATE APIs require VPC endpoint IDs and a resource policy."
   type = object({
