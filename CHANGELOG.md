@@ -5,6 +5,10 @@
 - Add optional managed or existing public custom domains for REST and HTTP APIs, with root or single-segment base-path mappings to the deployed stage.
 - Reuse managed or existing ACM certificates, validate certificate Regions and incompatible domain settings, and expose DNS alias targets and mapped HTTPS URLs.
 - Add focused Terraform contracts and an opt-in real-AWS custom-domain lifecycle covering independent API mapping inspection, HTTPS requests, no-drift planning, and cleanup.
+- Support handler authorization defaults and inline HTTP method overrides while retaining method-to-path shorthand, explicit public methods, and existing handler identities.
+- Add reusable Cognito authorizers for HTTP and REST APIs, caller-owned pool/client references, route scopes, and REST redeployment when authorization changes.
+- Add first-class Lambda authorizer functions with shared packaging, IAM and environment defaults, API-specific request/token modes, configurable identity sources and caching, and authorizer-scoped invocation permissions.
+- Add authorization contract tests, independent Floci inspection and Bruno allow/deny/update scenarios, plus an opt-in real-AWS lifecycle for Cognito token validation, Lambda modes and caching. Document pinned emulator gaps and retain recovery state when cleanup fails.
 
 ## 03/09/2026
 

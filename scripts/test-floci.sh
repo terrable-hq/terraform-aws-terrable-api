@@ -5,7 +5,7 @@ set -euo pipefail
 terrable_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ $# -gt 1 ]]; then
-  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge|rest-api-cors|handler-timeouts|iam-policies]" >&2
+  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge|rest-api-cors|handler-timeouts|iam-policies|authorizers-v1|authorizers-v2]" >&2
   exit 2
 fi
 terrable_scenario="${1:-all}"
@@ -18,7 +18,9 @@ case "$terrable_scenario" in
     bash "$0" rest-api-edge
     bash "$0" rest-api-cors
     bash "$0" handler-timeouts
-    exec bash "$0" iam-policies
+    bash "$0" iam-policies
+    bash "$0" authorizers-v1
+    exec bash "$0" authorizers-v2
     ;;
   http-api) terrable_fixture=http_api ;;
   rest-api-regional) terrable_fixture=api_gateway; terrable_endpoint_type=REGIONAL ;;
@@ -26,6 +28,8 @@ case "$terrable_scenario" in
   rest-api-cors) terrable_fixture=api_gateway; terrable_endpoint_type=REGIONAL ;;
   handler-timeouts) terrable_fixture=handler_timeouts ;;
   iam-policies) terrable_fixture=iam_policies ;;
+  authorizers-v1) terrable_fixture=authorizers; terrable_endpoint_type=REGIONAL ;;
+  authorizers-v2) terrable_fixture=authorizers ;;
   *) echo "Unknown integration scenario: $terrable_scenario" >&2; exit 2 ;;
 esac
 echo "Running integration scenario: $terrable_scenario"
@@ -84,6 +88,10 @@ if [[ "$terrable_fixture" == api_gateway ]]; then
 fi
 if [[ "$terrable_scenario" == rest-api-cors ]]; then
   terrable_endpoint_args+=(--env TF_VAR_cors_enabled=true)
+fi
+
+if [[ "$terrable_scenario" == authorizers-v1 ]]; then
+  terrable_endpoint_args+=(--env TF_VAR_use_v1=true)
 fi
 
 # Floci launches the real Lambda runtime through the local engine's Docker API.
@@ -251,6 +259,22 @@ assert_function_environment() {
   fi
 }
 
+# Stock Floci 1.7.0 has no REST DeleteAuthorizer endpoint. As with the existing
+# preflight fixture workaround, relinquish only these disposable child records;
+# Terraform destroys their API/functions and removing the isolated emulator
+# discards its remaining authorizer records. Native deletion is tested on AWS.
+prepare_authorizer_rest_teardown() {
+  if [[ "$terrable_scenario" == authorizers-v1 ]]; then
+    local resource
+    while IFS= read -r resource; do
+      case "$resource" in
+        module.subject.aws_api_gateway_authorizer.*)
+          run_terraform state rm -backup=/state/authorizer-teardown.backup "$resource" || return 1 ;;
+      esac
+    done < <(run_terraform state list)
+  fi
+}
+
 cleanup() {
   local exit_code=$? child_name
   if [[ "$exit_code" != 0 ]]; then
@@ -259,10 +283,16 @@ cleanup() {
     "$terrable_engine" logs "$terrable_floci_container" >&2 || true
   fi
   if [[ "$terrable_may_have_state" == "true" ]]; then
+    prepare_authorizer_rest_teardown || true
     run_terraform destroy \
       -auto-approve \
       -input=false \
-      -no-color >/dev/null 2>&1 || true
+      -no-color >"$terrable_report_dir/cleanup.log" 2>&1 || {
+        if [[ "$terrable_fixture" == authorizers ]]; then
+          echo "Cleanup failed; state retained at $terrable_state_dir and cleanup output at $terrable_report_dir/cleanup.log" >&2
+          exit 1
+        fi
+      }
   fi
 
   "$terrable_engine" rm --force --volumes "$terrable_floci_container" >/dev/null 2>&1 || true
@@ -330,7 +360,7 @@ fi
 record_phase initial_apply
 
 terrable_api_id="$(run_terraform output -no-color -raw api_id)"
-if [[ "$terrable_scenario" == http-api || "$terrable_scenario" == handler-timeouts || "$terrable_scenario" == iam-policies ]]; then
+if [[ "$terrable_scenario" == http-api || "$terrable_scenario" == handler-timeouts || "$terrable_scenario" == iam-policies || "$terrable_scenario" == authorizers-v2 ]]; then
   terrable_invoke_endpoint="http://floci:4566/restapis/$terrable_api_id/\$default/_user_request_/"
   terrable_api_description="$(
     run_aws \
@@ -341,7 +371,9 @@ if [[ "$terrable_scenario" == http-api || "$terrable_scenario" == handler-timeou
       --output text
   )"
   read -r terrable_observed_id terrable_observed_name terrable_observed_type <<< "$terrable_api_description"
-  if [[ "$terrable_scenario" == handler-timeouts ]]; then
+  if [[ "$terrable_fixture" == authorizers ]]; then
+    terrable_expected_name="terrable-floci-authorizers"
+  elif [[ "$terrable_scenario" == handler-timeouts ]]; then
     terrable_expected_name="terrable-floci-timeout-test"
   elif [[ "$terrable_scenario" == iam-policies ]]; then
     terrable_expected_name="terrable-floci-iam-test"
@@ -361,6 +393,7 @@ else
   )"
   read -r terrable_observed_id terrable_observed_name terrable_observed_type <<< "$terrable_api_description"
   terrable_expected_name="terrable-floci-v1-test"
+  if [[ "$terrable_fixture" == authorizers ]]; then terrable_expected_name="terrable-floci-authorizers"; fi
   terrable_expected_type="$terrable_endpoint_type"
 fi
 
@@ -399,7 +432,31 @@ if [[ "$terrable_scenario" == http-api ]]; then
 fi
 record_phase control_plane
 
-if [[ "$terrable_scenario" == handler-timeouts ]]; then
+if [[ "$terrable_fixture" == authorizers ]]; then
+  source "$terrable_root/scripts/verify-authorizers-floci.sh"
+  verify_authorizers
+  terrable_missing_status=401
+  # With caching disabled, REST REQUEST authorizers evaluate absent headers and
+  # this fixture returns a Deny policy (403); HTTP APIs prevalidate identity (401).
+  if [[ "$terrable_scenario" == authorizers-v1 ]]; then terrable_missing_status=403; fi
+  run_bruno "Authorizers" "$terrable_missing_status" initial
+  run_bruno "Authorizers Missing" "$terrable_missing_status" missing
+  if [[ "$terrable_scenario" == authorizers-v2 ]]; then run_bruno "Authorizers JWT" "" jwt; fi
+  record_phase authorization_http
+  terrable_environment_args=(--env TF_VAR_public_patch=true)
+  run_terraform apply -auto-approve -input=false -no-color
+  run_bruno "Authorizers" 200 updated
+  if [[ "$terrable_scenario" == authorizers-v1 ]]; then
+    run_terraform plan -input=false -no-color -out=/state/authorization.tfplan
+    run_terraform show -json /state/authorization.tfplan > "$terrable_state_dir/authorization-plan.json"
+    "$terrable_engine" run --rm --volume "$terrable_root:/workspace:ro" --volume "$terrable_state_dir:/state:ro" \
+      docker.io/library/node:22-bookworm-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5 \
+      /workspace/scripts/check-authorizer-floci-plan.mjs /state/authorization-plan.json
+  else
+    run_terraform plan -detailed-exitcode -input=false -no-color
+  fi
+  record_phase authorization_update_and_drift_check
+elif [[ "$terrable_scenario" == handler-timeouts ]]; then
   assert_function_timeout "$(run_terraform output -raw override_function_name)" 2
   assert_function_timeout "$(run_terraform output -raw global_function_name)" 3
   record_phase function_timeouts
@@ -470,6 +527,7 @@ if [[ "$terrable_scenario" == rest-api-cors ]]; then
     'module.subject_v1.aws_api_gateway_method_response.cors_preflight[0]'
 fi
 
+prepare_authorizer_rest_teardown
 run_terraform destroy \
   -auto-approve \
   -input=false \
@@ -478,7 +536,9 @@ record_phase destroy
 
 terrable_may_have_state=false
 
-if [[ "$terrable_scenario" == handler-timeouts ]]; then
+if [[ "$terrable_fixture" == authorizers ]]; then
+  echo "Verified $terrable_scenario through independent authorization inspection, allow/deny/public HTTP behaviour, authorization updates, a checked plan (V1 permits only its known timeout read-back gap), and destroy."
+elif [[ "$terrable_scenario" == handler-timeouts ]]; then
   echo "Verified $terrable_scenario through independent Lambda configuration, Bruno timeout behaviour, and destroy."
 elif [[ "$terrable_scenario" == iam-policies ]]; then
   echo "Verified $terrable_scenario through independent role/environment inspection, Bruno behaviour before and after an environment update, no drift, and destroy."
