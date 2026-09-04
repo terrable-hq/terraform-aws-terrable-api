@@ -1,5 +1,11 @@
 # Changelog
 
+## 04/09/2026
+
+- Add optional managed or existing public custom domains for REST and HTTP APIs, with root or single-segment base-path mappings to the deployed stage.
+- Reuse managed or existing ACM certificates, validate certificate Regions and incompatible domain settings, and expose DNS alias targets and mapped HTTPS URLs.
+- Add focused Terraform contracts and an opt-in real-AWS custom-domain lifecycle covering independent API mapping inspection, HTTPS requests, no-drift planning, and cleanup.
+
 ## 03/09/2026
 
 - Allow callers to choose either a module-managed DNS-validated ACM certificate or an existing certificate ARN, with validation that prevents mixed or empty modes.

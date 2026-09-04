@@ -13,7 +13,7 @@ for terrable_fixture in api_gateway http_api; do
   fi
 done
 
-./scripts/terraform.sh init -backend=false -lockfile=readonly
+./scripts/terraform.sh init -backend=false -lockfile=readonly -test-directory=tests/unit
 ./scripts/terraform.sh fmt -check -recursive
 ./scripts/terraform.sh validate
 ./scripts/terraform.sh test -test-directory=tests/unit
