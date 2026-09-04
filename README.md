@@ -187,7 +187,7 @@ V1 handlers receive the method as `event.httpMethod` instead.
 
 ### ACM certificates
 
-Terrable can manage one DNS-validated ACM certificate for a future custom API domain. Supply the exact domain name and the ID of its caller-owned public Route53 hosted zone; Terrable requests the certificate, creates its validation CNAME, waits for ACM to issue it, and exposes the validated ARN:
+Terrable can manage one DNS-validated ACM certificate for a custom API domain. Supply the exact domain name and the ID of its caller-owned public Route53 hosted zone; Terrable requests the certificate, creates its validation CNAME, waits for ACM to issue it, and exposes the validated ARN:
 
 ```hcl
 module "api" {
@@ -218,7 +218,47 @@ module "api" {
 }
 ```
 
-Managed and existing modes are mutually exclusive. `acm_certificate_arn` returns the issued managed ARN or the existing ARN; `acm_certificate_domain_name` returns the configured managed name and is `null` for existing certificates. This slice manages certificate ownership only. It does not yet create an API Gateway custom domain, API mapping, or Route53 API alias.
+Managed and existing modes are mutually exclusive. `acm_certificate_arn` returns the issued managed ARN or the existing ARN; `acm_certificate_domain_name` returns the configured managed name and is `null` for existing certificates. Use `custom_domain` to attach the certificate to an API Gateway domain. Route53 API aliases remain caller-owned.
+
+### Custom API domains
+
+Set `custom_domain.managed.domain_name` to create a public API Gateway custom domain using the managed or existing `acm_certificate` configuration:
+
+```hcl
+module "api" {
+  source = "terrable-hq/terrable-api/aws"
+  api_name = "example"
+  handlers = {
+    Hello = { source = "./src/Hello.ts", http = { GET = "/" } }
+  }
+  acm_certificate = {
+    managed = { domain_name = "api.example.com", hosted_zone_id = "Z0123456789ABC" }
+  }
+  custom_domain = {
+    managed   = { domain_name = "api.example.com" }
+    base_path = "service" # Omit to map the domain root.
+  }
+}
+
+resource "aws_route53_record" "api" {
+  zone_id = "Z0123456789ABC"
+  name    = module.api.custom_domain.domain_name
+  type    = "A"
+  alias {
+    name                   = module.api.custom_domain.target_domain_name
+    zone_id                = module.api.custom_domain.hosted_zone_id
+    evaluate_target_health = false
+  }
+}
+```
+
+The mapping selects the REST `default` stage or HTTP `$default` stage automatically. This example serves the root handler at `https://api.example.com/service`. At least one HTTP route is required. `base_path` supports one non-empty segment of up to 300 characters; omit it for a root mapping. Nested mapping paths are not supported in this version.
+
+To keep domain ownership outside Terrable, set `custom_domain = { existing_name = "api.example.com", base_path = "service" }`. Terrable reads the domain's DNS target and creates only its mapping. The domain must already exist in the API's account and Region; no certificate input is required for an existing domain. Each domain/path pair must be available: Terrable does not adopt or overwrite another mapping. A domain created by another module can be referenced through its `custom_domain.domain_name` output, which waits for its mapping to be ready.
+
+Managed HTTP domains are Regional. Managed REST domains follow `api_gateway_v1.endpoint_type` (`REGIONAL` or `EDGE`). All managed domains use TLS 1.2. Regional certificates must be in the API provider Region; Edge certificates must be in `us-east-1`. To manage an Edge domain in another API Region, supply an existing certificate ARN from `us-east-1`. AWS validates certificate issuance and hostname coverage. Existing HTTP domains must be Regional with TLS 1.2. Private REST domains are not supported.
+
+`custom_domain` returns `domain_name`, `target_domain_name`, `hosted_zone_id`, and the mapped HTTPS `url`. Use the target and zone ID for a Route53 alias, or the target for a CNAME with another DNS provider. Terrable does not create the API DNS record. Omitting `custom_domain` preserves the ordinary execute-api endpoint and creates no domain or mapping resources.
 
 ### Lambda packaging
 
@@ -327,6 +367,7 @@ Inputs:
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
 | `api_name` | `string` | Yes | Name of the selected API Gateway API. |
+| `custom_domain` | `object({ managed?, existing_name?, base_path? })` | No | Manage a public custom domain using `managed.domain_name`, or map `existing_name`; optional single-segment base path. |
 | `acm_certificate` | `object({ existing_arn?, managed? })` | No | Choose an existing ACM certificate ARN or manage one DNS-validated certificate with `managed.domain_name` and `managed.hosted_zone_id`. The modes are mutually exclusive. |
 | `api_gateway_v1` | `object({ endpoint_type?, vpc_endpoint_ids?, resource_policy? })` | No | Selects a V1 REST API. Defaults to `REGIONAL`; also supports `EDGE` and `PRIVATE`. Private APIs require endpoint IDs and a JSON resource policy. |
 | `cors` | `object({ allow_origins, allow_methods?, allow_headers?, expose_headers?, allow_credentials?, max_age? })` | No | Cross-origin policy. V2 uses native API CORS; V1 creates a root preflight response and requires proxy handlers to return actual-response headers. |
@@ -348,6 +389,7 @@ Outputs:
 | `api_id` | API Gateway API ID. |
 | `api_endpoint` | V1 `default` stage URL, or the V2 API endpoint. `null` for V1 without routes; V2 retains its endpoint but is not callable without routes. |
 | `execution_arn` | API Gateway execution ARN. |
+| `custom_domain` | Domain name, DNS target and hosted zone ID, and mapped HTTPS URL; `null` when omitted. |
 | `acm_certificate_arn` | Validated managed ACM certificate ARN or caller-supplied existing ARN; `null` when omitted. |
 | `acm_certificate_domain_name` | Managed certificate domain name; `null` for existing certificates and when omitted. |
 | `resource_group_name` | Name of the deployment's AWS Resource Group. |
@@ -398,13 +440,14 @@ Each scenario owns its emulator, network, state, source copy, build artifacts an
 
 ### Provider lock files
 
-The root, four Floci fixtures, and opt-in real-AWS ACM fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
+The root, four Floci fixtures, and opt-in real-AWS ACM and custom-domain fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
 
 After changing provider versions, regenerate the platform checksums and synchronise the fixture:
 
 ```shell
 ./scripts/terraform.sh providers lock -platform=linux_amd64 -platform=linux_arm64
 cp .terraform.lock.hcl tests/integration/aws/acm/.terraform.lock.hcl
+cp .terraform.lock.hcl tests/integration/aws/custom_domain/.terraform.lock.hcl
 cp .terraform.lock.hcl tests/integration/floci/api_gateway/.terraform.lock.hcl
 cp .terraform.lock.hcl tests/integration/floci/handler_timeouts/.terraform.lock.hcl
 cp .terraform.lock.hcl tests/integration/floci/http_api/.terraform.lock.hcl
@@ -454,6 +497,13 @@ make test-aws-acm
 ```
 
 The command can wait several minutes for DNS validation. It is intentionally excluded from `make test-all` and pull-request CI because it creates real AWS resources and needs caller-owned credentials and DNS.
+
+### Real-AWS custom-domain acceptance
+
+`make test-aws-custom-domain` uses the same `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_SESSION_TOKEN`, `AWS_REGION`, `TERRABLE_TEST_DOMAIN_NAME`, and `TERRABLE_TEST_HOSTED_ZONE_ID` environment variables as the ACM lifecycle. Use a dedicated, unused test domain in a caller-owned public Route53 zone. It requires Lambda, IAM, CloudWatch Logs, ACM, Route53, and API Gateway permissions, Docker or Podman, and host `curl`. These opt-in tests create billable AWS resources.
+
+Run with `TERRABLE_TEST_API_VERSION=v2` (default), `v1` (Regional REST), and optionally `v1-edge` with `AWS_REGION=us-east-1` (Edge provisioning can take considerably longer). Each run creates a managed certificate/domain and a second API referencing that existing domain under `/existing`. It independently checks the issued certificate, TLS and endpoint type, both API/stage mappings, and DNS target outputs through the AWS CLI, calls both HTTPS paths with TLS verification using `curl --connect-to` (no public API DNS alias needed), requires a no-drift plan, and destroys the fixture. It checks domain removal through the AWS CLI. On cleanup failure it retains state and prints its location for recovery. Run these cases sequentially when using the same domain. Floci cannot prove certificate issuance or custom-domain TLS routing.
+
 
 JUnit reports are retained beneath `.terrable/test-results/floci/<scenario>/`. The disposable test does not publish host ports or leave the API running.
 

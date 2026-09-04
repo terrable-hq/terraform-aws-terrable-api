@@ -1,4 +1,4 @@
-.PHONY: fmt test test-all test-aws-acm test-floci test-locks test-unit validate
+.PHONY: fmt test test-all test-aws-acm test-aws-custom-domain test-floci test-locks test-unit validate
 
 fmt:
 	./scripts/terraform.sh fmt -check -recursive
@@ -22,3 +22,6 @@ test-all: test-locks test-unit test-floci
 
 test-aws-acm:
 	./scripts/test-aws-acm.sh
+
+test-aws-custom-domain:
+	./scripts/test-aws-custom-domain.sh
