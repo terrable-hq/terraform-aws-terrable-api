@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-const checker = resolve('scripts/check-authorizer-floci-plan.mjs');
+const checker = resolve('tests/integration/floci/authorizers/check-plan.mjs');
 const known = {
   address: 'module.subject.aws_api_gateway_integration.routes["GET /"]',
   change: {

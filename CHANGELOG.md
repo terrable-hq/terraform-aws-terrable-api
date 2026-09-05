@@ -1,5 +1,10 @@
 # Changelog
 
+## 05/09/2026
+
+- Keep Floci scenario setup, assertions and emulator workarounds beside their Terraform fixtures; select each scenario once in the shared lifecycle runner.
+- Retain state and the emulator after any failed fixture teardown, with focused failure-path regression coverage.
+
 ## 04/09/2026
 
 - Add optional managed or existing public custom domains for REST and HTTP APIs, with root or single-segment base-path mappings to the deployed stage.

@@ -505,7 +505,7 @@ The Floci test mounts the engine's Docker-compatible socket so it can launch rea
 # Fast Terraform contract tests with mocked providers
 make test
 
-# Deploy API, CORS, timeout, and IAM scenarios through Floci and Bruno, then tear them down
+# Deploy API, CORS, timeout, IAM and authorizer scenarios through Floci and Bruno, then tear them down
 make test-floci
 
 # Verify signed provider checksums for Linux AMD64 and ARM64 containers
@@ -515,19 +515,21 @@ make test-locks
 make test-all
 ```
 
-Run one integration scenario with `./scripts/test-floci.sh http-api`, `./scripts/test-floci.sh rest-api-regional`, `./scripts/test-floci.sh rest-api-edge`, `./scripts/test-floci.sh rest-api-cors`, `./scripts/test-floci.sh handler-timeouts`, or `./scripts/test-floci.sh iam-policies`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+Run one integration scenario with `./scripts/test-floci.sh <scenario>`, where `<scenario>` is `http-api`, `rest-api-regional`, `rest-api-edge`, `rest-api-cors`, `handler-timeouts`, `iam-policies`, `authorizers-v1`, or `authorizers-v2`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
 
 ### Continuous integration
 
-The `Test` workflow runs Terraform tests, provider-lock verification and a six-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, V1 CORS, handler timeouts, and IAM policies. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno checks, and destroy the deployment. The ordinary API scenarios also update an imported source file and verify the changed responses. The CORS scenario invokes the managed V1 preflight and verifies actual proxy-response headers; the V2 scenario independently inspects the complete native CORS policy. Floci 1.7.0 persists V2 CORS but does not implement its native preflight response, and its V1 data plane routes the mock preflight but omits configured integration-response headers, so exact header mappings remain covered by Terraform contract tests. Floci also cannot delete preflight response resources directly, so the disposable CORS fixture forgets those children immediately before destroy and relies on parent REST API deletion to remove them. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
+The `Test` workflow runs Terraform tests, provider-lock verification and an eight-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, V1 CORS, handler timeouts, IAM policies, and V1/V2 authorizers. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno checks, and destroy the deployment. The ordinary API scenarios also update an imported source file and verify the changed responses. The CORS scenario invokes the managed V1 preflight and verifies actual proxy-response headers; the V2 scenario independently inspects the complete native CORS policy. Floci 1.7.0 persists V2 CORS but does not implement its native preflight response, and its V1 data plane routes the mock preflight but omits configured integration-response headers, so exact header mappings remain covered by Terraform contract tests. Floci also cannot delete preflight response resources directly, so the disposable CORS fixture forgets those children immediately before destroy and relies on parent REST API deletion to remove them. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
 
-`make test-floci` runs all six scenarios sequentially locally. Provider caching is optional:
+`make test-floci` runs all eight scenarios sequentially locally. Provider caching is optional:
 
 ```shell
 TERRABLE_PROVIDER_CACHE_DIR="$PWD/.terrable/provider-cache" make test-floci
 ```
 
-Each scenario owns its emulator, network, state, source copy, build artifacts and reports. The harness attempts destroy and container/network cleanup on every failure path. Apply and destroy use `-parallelism=1` for a known Floci REST-method race; module consumers retain Terraform's normal parallelism.
+Each scenario owns its emulator, network, state, source copy, build artifacts and reports. The harness attempts destroy on failure; if teardown fails, it retains the state and emulator and reports their location for recovery. Apply and destroy use `-parallelism=1` for a known Floci REST-method race; module consumers retain Terraform's normal parallelism.
+
+The shared `scripts/test-floci.sh` runner selects the scenario once and owns engine setup, apply, command helpers, reports and cleanup. Each `tests/integration/floci/<fixture>/test.sh` keeps its configuration and test sequence beside the Terraform it exercises. Configuration selects a test function and, when needed, source-preparation and pre-destroy functions. REST and HTTP authorizers have separate test sequences, so their different status codes and Floci workarounds do not leak into the common lifecycle. The REST-only plan checker lives in the authorizer fixture too. To add a scenario, register its configuration function in the runner and add it to the CI matrix; put its assertions and updates in the fixture. Bruno continues to own HTTP assertions, and AWS CLI checks inspect deployed resource configuration independently.
 
 ### Provider lock files
 
