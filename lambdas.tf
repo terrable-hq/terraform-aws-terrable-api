@@ -1,16 +1,16 @@
 data "packager_bundle" "handlers" {
-  for_each = var.handlers
+  for_each = local.functions
 
-  name              = "${var.api_name}-${each.key}"
+  name              = each.value.function_name
   entrypoint        = each.value.source
   working_directory = path.root
   output_directory  = var.build_directory
 }
 
 resource "aws_iam_role" "handlers" {
-  for_each = var.handlers
+  for_each = local.functions
 
-  name                  = "${var.api_name}-${each.key}"
+  name                  = each.value.function_name
   force_detach_policies = true
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -24,15 +24,15 @@ resource "aws_iam_role" "handlers" {
 }
 
 resource "aws_cloudwatch_log_group" "handlers" {
-  for_each = var.handlers
+  for_each = local.functions
 
-  name              = "/aws/lambda/${var.api_name}-${each.key}"
+  name              = "/aws/lambda/${each.value.function_name}"
   retention_in_days = var.log_retention_days
   tags              = local.deployment_tags
 }
 
 resource "aws_iam_role_policy" "logs" {
-  for_each = var.handlers
+  for_each = local.functions
 
   name = "logs"
   role = aws_iam_role.handlers[each.key].id
@@ -50,7 +50,7 @@ resource "aws_iam_role_policy_attachments_exclusive" "application" {
   # Keep the reconciler when the desired set becomes empty so removed inputs
   # detach cleanly. Role deletion force-detaches because destroying this
   # relationship resource alone intentionally leaves its attachments in AWS.
-  for_each = var.handlers
+  for_each = local.functions
 
   role_name   = aws_iam_role.handlers[each.key].id
   policy_arns = toset(concat(values(var.global_policies), values(each.value.policies)))
@@ -58,7 +58,7 @@ resource "aws_iam_role_policy_attachments_exclusive" "application" {
 
 locals {
   handler_inline_policies = merge([
-    for handler_name, handler in var.handlers : {
+    for handler_name, handler in local.functions : {
       for policy_name, policy in merge(var.global_inline_policies, handler.inline_policies) :
       jsonencode([handler_name, policy_name]) => {
         handler_name = handler_name
@@ -69,7 +69,7 @@ locals {
   ]...)
 
   handler_environment_variables = {
-    for handler_name, handler in var.handlers :
+    for handler_name, handler in local.functions :
     handler_name => merge(var.global_environment_variables, handler.environment_variables)
   }
 }
@@ -83,9 +83,9 @@ resource "aws_iam_role_policy" "application" {
 }
 
 resource "aws_lambda_function" "handlers" {
-  for_each = var.handlers
+  for_each = local.functions
 
-  function_name    = "${var.api_name}-${each.key}"
+  function_name    = each.value.function_name
   role             = aws_iam_role.handlers[each.key].arn
   filename         = data.packager_bundle.handlers[each.key].artifact_path
   source_code_hash = data.packager_bundle.handlers[each.key].base64sha256

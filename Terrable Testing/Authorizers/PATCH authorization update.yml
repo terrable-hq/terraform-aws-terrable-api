@@ -1,0 +1,19 @@
+info:
+  name: PATCH authorization update
+  type: http
+  seq: 10
+
+http:
+  method: PATCH
+  url: "{{base_url}}"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "{{expected_prefix}}"
+
+settings:
+  timeout: 180000
+  followRedirects: false

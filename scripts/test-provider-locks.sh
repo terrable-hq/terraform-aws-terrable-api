@@ -16,6 +16,8 @@ else
 fi
 
 terrable_fixture_locks=(
+  "tests/integration/aws/authorizers/.terraform.lock.hcl"
+  "tests/integration/floci/authorizers/.terraform.lock.hcl"
   "tests/integration/aws/acm/.terraform.lock.hcl"
   "tests/integration/aws/custom_domain/.terraform.lock.hcl"
   "tests/integration/floci/api_gateway/.terraform.lock.hcl"

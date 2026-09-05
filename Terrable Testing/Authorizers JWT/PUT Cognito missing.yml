@@ -1,0 +1,19 @@
+info:
+  name: PUT Cognito missing
+  type: http
+  seq: 9
+
+http:
+  method: PUT
+  url: "{{base_url}}"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "401"
+
+settings:
+  timeout: 180000
+  followRedirects: false

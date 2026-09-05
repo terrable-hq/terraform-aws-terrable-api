@@ -5,7 +5,7 @@ set -euo pipefail
 terrable_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ $# -gt 1 ]]; then
-  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge|rest-api-cors|handler-timeouts|iam-policies]" >&2
+  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge|rest-api-cors|handler-timeouts|iam-policies|authorizers-v1|authorizers-v2]" >&2
   exit 2
 fi
 terrable_scenario="${1:-all}"
@@ -18,14 +18,18 @@ case "$terrable_scenario" in
     bash "$0" rest-api-edge
     bash "$0" rest-api-cors
     bash "$0" handler-timeouts
-    exec bash "$0" iam-policies
+    bash "$0" iam-policies
+    bash "$0" authorizers-v1
+    exec bash "$0" authorizers-v2
     ;;
-  http-api) terrable_fixture=http_api ;;
-  rest-api-regional) terrable_fixture=api_gateway; terrable_endpoint_type=REGIONAL ;;
-  rest-api-edge) terrable_fixture=api_gateway; terrable_endpoint_type=EDGE ;;
-  rest-api-cors) terrable_fixture=api_gateway; terrable_endpoint_type=REGIONAL ;;
-  handler-timeouts) terrable_fixture=handler_timeouts ;;
-  iam-policies) terrable_fixture=iam_policies ;;
+  http-api) terrable_fixture=http_api; terrable_configure=configure_http_api ;;
+  rest-api-regional) terrable_fixture=api_gateway; terrable_configure=configure_regional_api ;;
+  rest-api-edge) terrable_fixture=api_gateway; terrable_configure=configure_edge_api ;;
+  rest-api-cors) terrable_fixture=api_gateway; terrable_configure=configure_rest_cors ;;
+  handler-timeouts) terrable_fixture=handler_timeouts; terrable_configure=configure_timeouts ;;
+  iam-policies) terrable_fixture=iam_policies; terrable_configure=configure_iam ;;
+  authorizers-v1) terrable_fixture=authorizers; terrable_configure=configure_rest_authorizers ;;
+  authorizers-v2) terrable_fixture=authorizers; terrable_configure=configure_http_authorizers ;;
   *) echo "Unknown integration scenario: $terrable_scenario" >&2; exit 2 ;;
 esac
 echo "Running integration scenario: $terrable_scenario"
@@ -46,7 +50,6 @@ terrable_terraform_version="$(tr -d '[:space:]' < "$terrable_root/.terraform-ver
 terrable_terraform_image="docker.io/hashicorp/terraform:${terrable_terraform_version}"
 terrable_floci_image="${TERRABLE_FLOCI_IMAGE:-docker.io/floci/floci:1.7.0@sha256:bec9b9f749322444a57fb0f00d3e007ffd49015162361aab84ccecd9b4f5f8ed}"
 terrable_aws_cli_image="public.ecr.aws/aws-cli/aws-cli:2.36.14@sha256:72180b996fad939e764434d9a69a9512ed699a061cd5db198feeb2e9533fd750"
-terrable_bruno_image="$(tr -d '[:space:]' < "$terrable_root/.bruno-image")"
 terrable_run_id="$$"
 terrable_network="terrable-api-test-${terrable_scenario}-${terrable_run_id}"
 terrable_floci_container="terrable-floci-${terrable_scenario}-${terrable_run_id}"
@@ -77,14 +80,14 @@ if [[ -n "${TERRABLE_PROVIDER_CACHE_DIR:-}" ]]; then
   terrable_cache_args+=(--env TF_PLUGIN_CACHE_DIR=/provider-cache --volume "$terrable_cache_volume")
 fi
 
-terrable_endpoint_args=()
+terrable_fixture_args=()
 terrable_environment_args=()
-if [[ "$terrable_fixture" == api_gateway ]]; then
-  terrable_endpoint_args+=(--env TF_VAR_endpoint_type="$terrable_endpoint_type")
-fi
-if [[ "$terrable_scenario" == rest-api-cors ]]; then
-  terrable_endpoint_args+=(--env TF_VAR_cors_enabled=true)
-fi
+terrable_floci_env_args=()
+fixture_prepare=:
+fixture_prepare_destroy=:
+# Select once. Each fixture keeps its test sequence beside its Terraform inputs.
+source "$terrable_root/tests/integration/floci/$terrable_fixture/test.sh"
+"$terrable_configure"
 
 # Floci launches the real Lambda runtime through the local engine's Docker API.
 # For remote Podman this path belongs to the VM, not the macOS host.
@@ -107,29 +110,9 @@ terrable_state_dir="$(mktemp -d "$terrable_temp_base/terrable-floci.XXXXXX")"
 terrable_state_volume="$terrable_state_dir:/state"
 terrable_identity_args=()
 terrable_floci_security_args=()
-terrable_floci_env_args=()
 terrable_may_have_state=false
 
-if [[ "$terrable_scenario" == iam-policies ]]; then
-  terrable_floci_env_args+=(--env FLOCI_SERVICES_IAM_ENFORCEMENT_ENABLED=true)
-fi
-
-# Copy only the sources owned by each scenario into its disposable state volume.
-case "$terrable_scenario" in
-  http-api|rest-api-regional|rest-api-edge|rest-api-cors)
-    mkdir "$terrable_state_dir/src"
-    cp "$terrable_root/tests/integration/floci/api_gateway/src/"*.ts "$terrable_state_dir/src/"
-    if [[ "$terrable_scenario" == http-api ]]; then
-      cp "$terrable_root/tests/integration/floci/http_api/Echo.ts" "$terrable_state_dir/src/Echo.ts"
-    elif [[ "$terrable_scenario" == rest-api-cors ]]; then
-      cp "$terrable_root/tests/integration/floci/api_gateway/src/CorsEcho.ts" "$terrable_state_dir/src/Echo.ts"
-    fi
-    ;;
-  handler-timeouts)
-    mkdir "$terrable_state_dir/src"
-    cp "$terrable_root/tests/integration/floci/handler_timeouts/Slow.ts" "$terrable_state_dir/src/"
-    ;;
-esac
+"$fixture_prepare"
 
 if [[ -e /sys/fs/selinux/enforce ]]; then
   terrable_volume="$terrable_root:/workspace:ro,Z"
@@ -155,7 +138,7 @@ run_terraform() {
     --network "$terrable_network" \
     ${terrable_identity_args[@]+"${terrable_identity_args[@]}"} \
     ${terrable_cache_args[@]+"${terrable_cache_args[@]}"} \
-    ${terrable_endpoint_args[@]+"${terrable_endpoint_args[@]}"} \
+    ${terrable_fixture_args[@]+"${terrable_fixture_args[@]}"} \
     ${terrable_environment_args[@]+"${terrable_environment_args[@]}"} \
     --env CHECKPOINT_DISABLE=1 \
     --env TF_DATA_DIR=/state/terraform-data \
@@ -195,60 +178,38 @@ run_bruno() {
       "${bruno_args[@]}"
 }
 
-assert_role_policies() {
-  local role_name="$1" expected_managed="$2" expected_inline="$3"
-  local actual_managed actual_inline
-
-  actual_managed="$(run_aws iam list-attached-role-policies \
-    --role-name "$role_name" \
-    --endpoint-url http://floci:4566 \
-    --query 'sort(AttachedPolicies[].PolicyArn)' \
-    --output text | tr '\t' ',')"
-  actual_inline="$(run_aws iam list-role-policies \
-    --role-name "$role_name" \
-    --endpoint-url http://floci:4566 \
-    --query 'sort(PolicyNames)' \
-    --output text | tr '\t' ',')"
-
-  if [[ "$actual_managed" != "$expected_managed" ]]; then
-    echo "Unexpected managed policies for $role_name: $actual_managed" >&2
-    return 1
-  fi
-  if [[ "$actual_inline" != "$expected_inline" ]]; then
-    echo "Unexpected inline policies for $role_name: $actual_inline" >&2
+assert_api_description() {
+  local description="$1" expected_name="$2" expected_type="$3"
+  local observed_id observed_name observed_type
+  read -r observed_id observed_name observed_type <<< "$description"
+  if [[ "$observed_id" != "$terrable_api_id" || "$observed_name" != "$expected_name" || "$observed_type" != "$expected_type" ]]; then
+    echo "Unexpected API: $description; expected $terrable_api_id $expected_name $expected_type." >&2
     return 1
   fi
 }
 
-assert_function_timeout() {
-  local function_name="$1" expected_timeout="$2" actual_timeout
-
-  actual_timeout="$(run_aws lambda get-function-configuration \
-    --function-name "$function_name" \
-    --endpoint-url http://floci:4566 \
-    --query Timeout \
-    --output text)"
-
-  if [[ "$actual_timeout" != "$expected_timeout" ]]; then
-    echo "Unexpected timeout for $function_name: $actual_timeout; expected $expected_timeout." >&2
-    return 1
-  fi
+assert_http_api() {
+  local description
+  terrable_invoke_endpoint="http://floci:4566/restapis/$terrable_api_id/\$default/_user_request_/"
+  description="$(run_aws apigatewayv2 get-api --api-id "$terrable_api_id" \
+    --endpoint-url http://floci:4566 --query '[ApiId,Name,ProtocolType]' --output text)"
+  assert_api_description "$description" "$1" HTTP
 }
 
-assert_function_environment() {
-  local function_name="$1" expected_global="$2" expected_handler="$3" expected_override="$4"
-  local actual
+assert_rest_api() {
+  local description
+  terrable_invoke_endpoint="http://floci:4566/restapis/$terrable_api_id/default/_user_request_/"
+  description="$(run_aws apigateway get-rest-api --rest-api-id "$terrable_api_id" \
+    --endpoint-url http://floci:4566 --query '[id,name,endpointConfiguration.types[0]]' --output text)"
+  assert_api_description "$description" "$1" "$2"
+}
 
-  actual="$(run_aws lambda get-function-configuration \
-    --function-name "$function_name" \
-    --endpoint-url http://floci:4566 \
-    --query 'join(`,`, [Environment.Variables.GLOBAL_ONLY, Environment.Variables.HANDLER_ONLY, Environment.Variables.OVERRIDDEN])' \
-    --output text)"
-
-  if [[ "$actual" != "$expected_global,$expected_handler,$expected_override" ]]; then
-    echo "Unexpected environment variables for $function_name: $actual" >&2
-    return 1
-  fi
+# A fixture may need a documented emulator workaround immediately before destroy.
+# Never discard state or the emulator if either preparation or destroy fails.
+destroy_fixture() {
+  "$fixture_prepare_destroy" || return 1
+  run_terraform destroy -auto-approve -input=false -no-color || return 1
+  terrable_may_have_state=false
 }
 
 cleanup() {
@@ -259,10 +220,10 @@ cleanup() {
     "$terrable_engine" logs "$terrable_floci_container" >&2 || true
   fi
   if [[ "$terrable_may_have_state" == "true" ]]; then
-    run_terraform destroy \
-      -auto-approve \
-      -input=false \
-      -no-color >/dev/null 2>&1 || true
+    if ! destroy_fixture >"$terrable_report_dir/cleanup.log" 2>&1; then
+      echo "Cleanup failed; state retained at $terrable_state_dir and cleanup output at $terrable_report_dir/cleanup.log" >&2
+      exit 1
+    fi
   fi
 
   "$terrable_engine" rm --force --volumes "$terrable_floci_container" >/dev/null 2>&1 || true
@@ -330,160 +291,8 @@ fi
 record_phase initial_apply
 
 terrable_api_id="$(run_terraform output -no-color -raw api_id)"
-if [[ "$terrable_scenario" == http-api || "$terrable_scenario" == handler-timeouts || "$terrable_scenario" == iam-policies ]]; then
-  terrable_invoke_endpoint="http://floci:4566/restapis/$terrable_api_id/\$default/_user_request_/"
-  terrable_api_description="$(
-    run_aws \
-      apigatewayv2 get-api \
-      --api-id "$terrable_api_id" \
-      --endpoint-url http://floci:4566 \
-      --query '[ApiId,Name,ProtocolType]' \
-      --output text
-  )"
-  read -r terrable_observed_id terrable_observed_name terrable_observed_type <<< "$terrable_api_description"
-  if [[ "$terrable_scenario" == handler-timeouts ]]; then
-    terrable_expected_name="terrable-floci-timeout-test"
-  elif [[ "$terrable_scenario" == iam-policies ]]; then
-    terrable_expected_name="terrable-floci-iam-test"
-  else
-    terrable_expected_name="terrable-floci-test"
-  fi
-  terrable_expected_type="HTTP"
-else
-  terrable_invoke_endpoint="http://floci:4566/restapis/$terrable_api_id/default/_user_request_/"
-  terrable_api_description="$(
-    run_aws \
-      apigateway get-rest-api \
-      --rest-api-id "$terrable_api_id" \
-      --endpoint-url http://floci:4566 \
-      --query '[id,name,endpointConfiguration.types[0]]' \
-      --output text
-  )"
-  read -r terrable_observed_id terrable_observed_name terrable_observed_type <<< "$terrable_api_description"
-  terrable_expected_name="terrable-floci-v1-test"
-  terrable_expected_type="$terrable_endpoint_type"
-fi
-
-if [[ "$terrable_observed_id" != "$terrable_api_id" ]]; then
-  echo "AWS CLI returned API ID '$terrable_observed_id'; expected '$terrable_api_id'." >&2
-  exit 1
-fi
-if [[ "$terrable_observed_name" != "$terrable_expected_name" ]]; then
-  echo "AWS CLI returned API name '$terrable_observed_name'; expected '$terrable_expected_name'." >&2
-  exit 1
-fi
-if [[ "$terrable_observed_type" != "$terrable_expected_type" ]]; then
-  echo "AWS CLI returned API type '$terrable_observed_type'; expected '$terrable_expected_type'." >&2
-  exit 1
-fi
-
-if [[ "$terrable_scenario" == http-api ]]; then
-  terrable_cors_description="$(
-    run_aws \
-      apigatewayv2 get-api \
-      --api-id "$terrable_api_id" \
-      --endpoint-url http://floci:4566 \
-      --query '[join(`,`,CorsConfiguration.AllowOrigins),join(`,`,sort(CorsConfiguration.AllowMethods)),join(`,`,sort(CorsConfiguration.AllowHeaders)),join(`,`,CorsConfiguration.ExposeHeaders),CorsConfiguration.MaxAge,CorsConfiguration.AllowCredentials]' \
-      --output text
-  )"
-  read -r terrable_cors_origins terrable_cors_methods terrable_cors_headers terrable_cors_exposed terrable_cors_max_age terrable_cors_credentials <<< "$terrable_cors_description"
-  if [[ "$terrable_cors_origins" != "https://app.example" ||
-    "$terrable_cors_methods" != "GET,OPTIONS,POST,PUT" ||
-    "$terrable_cors_headers" != "content-type,x-request-id" ||
-    "$terrable_cors_exposed" != "x-request-id" ||
-    "$terrable_cors_max_age" != "7200" ||
-    "$terrable_cors_credentials" != "True" ]]; then
-    echo "Unexpected V2 CORS configuration: $terrable_cors_description" >&2
-    exit 1
-  fi
-fi
-record_phase control_plane
-
-if [[ "$terrable_scenario" == handler-timeouts ]]; then
-  assert_function_timeout "$(run_terraform output -raw override_function_name)" 2
-  assert_function_timeout "$(run_terraform output -raw global_function_name)" 3
-  record_phase function_timeouts
-
-  # The timeout collection proves both slow handlers fail at the HTTP boundary.
-  run_bruno "Handler Timeouts" "" timeout
-  record_phase timeout_http
-
-elif [[ "$terrable_scenario" == iam-policies ]]; then
-  assert_role_policies \
-    "$(run_terraform output -raw one_role_name)" \
-    "$(run_terraform output -raw one_managed_policy_arns)" \
-    "$(run_terraform output -raw one_inline_policy_names)"
-  assert_role_policies \
-    "$(run_terraform output -raw two_role_name)" \
-    "$(run_terraform output -raw two_managed_policy_arns)" \
-    "$(run_terraform output -raw two_inline_policy_names)"
-  assert_role_policies \
-    "$(run_terraform output -raw combined_role_name)" \
-    "$(run_terraform output -raw combined_managed_policy_arns)" \
-    "$(run_terraform output -raw combined_inline_policy_names)"
-  assert_function_environment "$(run_terraform output -raw one_role_name)" initial one one
-  assert_function_environment "$(run_terraform output -raw two_role_name)" initial two global
-  assert_function_environment "$(run_terraform output -raw combined_role_name)" initial combined combined
-  record_phase role_and_environment_configuration
-
-  # The IAM collection calls each handler and verifies its complete allow/deny
-  # matrix together with global, overridden and isolated environment values.
-  run_bruno "IAM Policies" initial
-  record_phase initial_handler_http
-
-  terrable_environment_args=(--env TF_VAR_global_environment_value=updated)
-  run_terraform apply -auto-approve -input=false -no-color
-  record_phase environment_update
-  assert_function_environment "$(run_terraform output -raw one_role_name)" updated one one
-  assert_function_environment "$(run_terraform output -raw two_role_name)" updated two global
-  assert_function_environment "$(run_terraform output -raw combined_role_name)" updated combined combined
-  run_bruno "IAM Policies" updated
-  record_phase updated_handler_http
-  run_terraform plan -detailed-exitcode -input=false -no-color
-  record_phase no_drift
-
-else
-  # Verify the API from a consumer's point of view. The stored collection calls
-  # GET, POST and PUT and checks their status and complete response bodies.
-  run_bruno "API Gateway V1" bundled
-  if [[ "$terrable_scenario" == rest-api-cors ]]; then
-    run_bruno "CORS V1" bundled
-  fi
-  record_phase initial_http
-
-  if [[ "$terrable_scenario" != rest-api-cors ]]; then
-    # A changed imported source file must change the behaviour after the next apply.
-    cp "$terrable_root/tests/integration/floci/api_gateway/updated-message.ts" "$terrable_state_dir/src/message.ts"
-    run_terraform apply -auto-approve -input=false -no-color
-    record_phase source_update
-    run_bruno "API Gateway V1" updated
-    record_phase updated_http
-  fi
-fi
-
-if [[ "$terrable_scenario" == rest-api-cors ]]; then
-  # Floci 1.7.0 cannot delete preflight response resources directly. This state
-  # is disposable; let deletion of the parent REST API remove those children.
-  run_terraform state rm \
-    -backup=/state/terraform.tfstate.backup \
-    'module.subject_v1.aws_api_gateway_integration_response.cors_preflight[0]' \
-    'module.subject_v1.aws_api_gateway_method_response.cors_preflight[0]'
-fi
-
-run_terraform destroy \
-  -auto-approve \
-  -input=false \
-  -no-color
+"$fixture_test"
+destroy_fixture
 record_phase destroy
 
-terrable_may_have_state=false
-
-if [[ "$terrable_scenario" == handler-timeouts ]]; then
-  echo "Verified $terrable_scenario through independent Lambda configuration, Bruno timeout behaviour, and destroy."
-elif [[ "$terrable_scenario" == iam-policies ]]; then
-  echo "Verified $terrable_scenario through independent role/environment inspection, Bruno behaviour before and after an environment update, no drift, and destroy."
-elif [[ "$terrable_scenario" == rest-api-cors ]]; then
-  echo "Verified $terrable_scenario through HTTP preflight and actual-response behaviour, then destroy."
-else
-  echo "Verified $terrable_scenario through HTTP behaviour before and after a source update, then destroy."
-fi
+echo "Verified $terrable_scenario and destroyed its deployment."

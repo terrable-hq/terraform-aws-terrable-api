@@ -1,0 +1,22 @@
+info:
+  name: DELETE policy denied
+  type: http
+  seq: 7
+
+http:
+  method: DELETE
+  url: "{{base_url}}"
+  auth: inherit
+  headers:
+    - name: Authorization
+      value: deny
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "403"
+
+settings:
+  timeout: 180000
+  followRedirects: false

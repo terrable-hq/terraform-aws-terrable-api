@@ -154,7 +154,7 @@ variable "cors" {
   validation {
     condition = var.cors == null ? true : (
       var.api_gateway_v1 == null ? true : alltrue(flatten([
-        for handler in values(var.handlers) : [
+        for handler in values(local.handlers) : [
           for method in keys(handler.http) : upper(method) != "OPTIONS"
         ]
       ]))
@@ -204,83 +204,90 @@ variable "global_environment_variables" {
 }
 
 variable "handlers" {
-  description = "JavaScript/TypeScript handlers exporting handler, with HTTP method-to-root-path mappings, optional timeout overrides, and optional environment variables. Sources are relative to the root Terraform configuration."
-  type = map(object({
-    source                = string
-    http                  = map(string)
-    timeout               = optional(number)
-    policies              = optional(map(string), {})
-    inline_policies       = optional(map(string), {})
-    environment_variables = optional(map(string), {})
-  }))
-  default = {}
+  description = "JavaScript/TypeScript handlers exporting handler, with shorthand or expanded root routes, handler authorization defaults, optional timeout overrides, and optional environment variables. Sources are relative to the root Terraform configuration."
+  # HTTP values are deliberately heterogeneous. Keep omission distinct from null;
+  # converting to optional object attributes would erase public overrides.
+  type     = any
+  default  = {}
+  nullable = false
 
   validation {
-    condition = alltrue([
-      for handler in values(var.handlers) :
-      handler.timeout == null ? true : (
-        handler.timeout >= 1 && handler.timeout <= 900 && floor(handler.timeout) == handler.timeout
+    condition = try(alltrue([for name in keys(var.handlers) :
+      !contains([for auth_name in keys(var.authorizers) : "authorizer-${auth_name}" if try(var.authorizers[auth_name].lambda, null) != null], name) &&
+      !contains([for auth_name in keys(var.authorizers) : jsonencode(["authorizer", auth_name])], name)
+    ]), false)
+    error_message = "Handler names must not collide with generated authorizer function names or internal authorizer keys."
+  }
+
+  validation {
+    condition = can(keys(var.handlers)) && alltrue([
+      for name in try(keys(var.handlers), []) : try(
+        length(setsubtract(keys(var.handlers[name]), ["source", "http", "timeout", "policies", "inline_policies", "environment_variables", "authorizer", "scopes"])) == 0 &&
+        var.handlers[name].source != null && var.handlers[name].source == tostring(var.handlers[name].source) && trimspace(var.handlers[name].source) != "" &&
+        can(keys(var.handlers[name].http)) &&
+        (try(var.handlers[name].timeout, null) == null ? true : can(tonumber(var.handlers[name].timeout))) &&
+        (try(var.handlers[name].authorizer, null) == null ? true : var.handlers[name].authorizer == tostring(var.handlers[name].authorizer)) &&
+        (try(var.handlers[name].scopes, null) == null ? true : can(tolist(var.handlers[name].scopes)) && alltrue([for scope in var.handlers[name].scopes : scope != null && scope == tostring(scope) && trimspace(scope) != ""])) &&
+        alltrue([for field in ["policies", "inline_policies", "environment_variables"] :
+          try(var.handlers[name][field], null) == null ? true :
+          alltrue([for value in values(var.handlers[name][field]) : value != null && can(tostring(value))])
+        ]) &&
+        alltrue([for route in values(var.handlers[name].http) : try(
+          can(tostring(route)) ? route != null && route == tostring(route) : (
+            length(setsubtract(keys(route), ["path", "authorizer", "scopes"])) == 0 &&
+            route.path != null && route.path == tostring(route.path) &&
+            (try(route.authorizer, null) == null ? true : route.authorizer == tostring(route.authorizer)) &&
+            (try(route.scopes, null) == null ? true : can(tolist(route.scopes)) && alltrue([for scope in route.scopes : scope != null && scope == tostring(scope) && trimspace(scope) != ""]))
+          ), false
+        )]), false
       )
     ])
+    error_message = "Handlers require a source string and an HTTP object; only documented handler/route fields and correctly typed settings are accepted."
+  }
+  validation {
+    condition     = try(length(flatten([for h in values(var.handlers) : [for m in keys(h.http) : upper(m)]])) == length(distinct(flatten([for h in values(var.handlers) : [for m in keys(h.http) : upper(m)]]))), false)
+    error_message = "Each normalized HTTP method/path must be declared exactly once."
+  }
+  validation {
+    condition = try(alltrue([for h in values(var.handlers) :
+      (try(h.authorizer, null) == null ? true : contains(keys(var.authorizers), h.authorizer)) &&
+      (try(length(h.scopes), 0) == 0 ? true : try(var.authorizers[h.authorizer].cognito, null) != null) &&
+      alltrue([for r in values(h.http) :
+        (try(r.authorizer, null) == null ? true : contains(keys(var.authorizers), r.authorizer)) &&
+        (try(length(r.scopes), 0) == 0 ? true : try(var.authorizers[try(r.authorizer, h.authorizer)].cognito, null) != null)
+      ])
+    ]), false)
+    error_message = "Authorizer references must exist; non-empty scopes require a Cognito authorizer."
+  }
+  validation {
+    condition     = try(alltrue([for h in values(var.handlers) : try(h.timeout, null) == null ? true : (h.timeout >= 1 && h.timeout <= 900 && floor(h.timeout) == h.timeout)]), false)
     error_message = "Handler timeouts must be whole seconds between 1 and 900."
   }
-
   validation {
-    condition = alltrue([
-      for handler in values(var.handlers) : alltrue([
-        for method in keys(handler.http) :
-        contains(["ANY", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"], upper(method))
-      ])
-    ])
+    condition     = try(alltrue(flatten([for h in values(var.handlers) : [for m in keys(h.http) : contains(["ANY", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"], upper(m))]])), false)
     error_message = "Handler HTTP methods must be one of ANY, DELETE, GET, HEAD, OPTIONS, PATCH, POST, or PUT."
   }
-
   validation {
-    condition = alltrue([
-      for handler in values(var.handlers) : alltrue([
-        for path in values(handler.http) : path == "/"
-      ])
-    ])
+    condition     = try(alltrue(flatten([for h in values(var.handlers) : [for r in values(h.http) : try(r.path, r) == "/"]])), false)
     error_message = "API Gateway V1 and V2 currently support only the root path (/)."
   }
-
   validation {
-    condition = alltrue(flatten([
-      for handler in values(var.handlers) : [
-        for policy in values(handler.inline_policies) : can(jsondecode(policy))
-      ]
-    ]))
+    condition     = try(alltrue(flatten([for h in values(var.handlers) : [for policy in values(coalesce(try(h.inline_policies, null), {})) : can(jsondecode(policy))]])), false)
     error_message = "Handler inline policies must contain valid JSON."
   }
-
   validation {
-    condition = alltrue([
-      for handler in values(var.handlers) :
-      alltrue([
-        for name in keys(handler.inline_policies) :
-        can(regex("^[0-9A-Za-z_+=,.@-]{1,128}$", name)) && lower(name) != "logs"
-      ]) &&
-      length(distinct([for name in keys(handler.inline_policies) : lower(name)])) == length(handler.inline_policies)
-    ])
+    condition = try(alltrue([for h in values(var.handlers) :
+      alltrue([for name in keys(coalesce(try(h.inline_policies, null), {})) : can(regex("^[0-9A-Za-z_+=,.@-]{1,128}$", name)) && lower(name) != "logs"]) &&
+      length(distinct([for name in keys(coalesce(try(h.inline_policies, null), {})) : lower(name)])) == length(coalesce(try(h.inline_policies, null), {}))
+    ]), false)
     error_message = "Handler inline policy names must be case-insensitively unique, use 1-128 IAM-compatible characters, and cannot use Terrable's reserved logs name."
   }
-
   validation {
-    condition = alltrue([
-      for handler in values(var.handlers) :
-      length(setintersection(toset(keys(var.global_policies)), toset(keys(handler.policies)))) == 0
-    ])
+    condition     = try(alltrue([for h in values(var.handlers) : length(setintersection(toset(keys(var.global_policies)), toset(keys(coalesce(try(h.policies, null), {}))))) == 0]), false)
     error_message = "Global and handler managed policy keys must be distinct for each handler."
   }
-
   validation {
-    condition = alltrue([
-      for handler in values(var.handlers) :
-      length(setintersection(
-        toset([for name in keys(var.global_inline_policies) : lower(name)]),
-        toset([for name in keys(handler.inline_policies) : lower(name)])
-      )) == 0
-    ])
+    condition     = try(alltrue([for h in values(var.handlers) : length(setintersection(toset([for name in keys(var.global_inline_policies) : lower(name)]), toset([for name in keys(coalesce(try(h.inline_policies, null), {})) : lower(name)]))) == 0]), false)
     error_message = "Global and handler inline policy names must be distinct for each handler."
   }
 }

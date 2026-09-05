@@ -1,0 +1,22 @@
+info:
+  name: POST rejects ordinary token
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{base_url}}"
+  auth: inherit
+  headers:
+    - name: Authorization
+      value: allow
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "403"
+
+settings:
+  timeout: 180000
+  followRedirects: false

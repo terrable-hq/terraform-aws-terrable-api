@@ -2,7 +2,7 @@
 # with REST APIs in lambdas.tf; main.tf owns API selection and route declarations.
 resource "aws_apigatewayv2_integration" "handlers" {
   for_each = {
-    for name, handler in var.handlers : name => handler
+    for name, handler in local.handlers : name => handler
     if var.api_gateway_v1 == null && length(handler.http) > 0
   }
 
@@ -16,10 +16,12 @@ resource "aws_apigatewayv2_integration" "handlers" {
 resource "aws_apigatewayv2_route" "routes" {
   for_each = local.api_gateway_v2_routes
 
-  api_id             = aws_apigatewayv2_api.this[0].id
-  route_key          = each.key
-  authorization_type = "NONE"
-  target             = "integrations/${aws_apigatewayv2_integration.handlers[each.value.handler].id}"
+  api_id               = aws_apigatewayv2_api.this[0].id
+  route_key            = each.key
+  authorization_type   = each.value.authorizer == null ? "NONE" : (contains(keys(local.cognito_authorizers), each.value.authorizer) ? "JWT" : "CUSTOM")
+  authorizer_id        = try(aws_apigatewayv2_authorizer.cognito[each.value.authorizer].id, aws_apigatewayv2_authorizer.lambda[each.value.authorizer].id, null)
+  authorization_scopes = length(each.value.scopes) == 0 ? null : each.value.scopes
+  target               = "integrations/${aws_apigatewayv2_integration.handlers[each.value.handler].id}"
 }
 
 resource "aws_lambda_permission" "v2_routes" {
@@ -42,5 +44,5 @@ resource "aws_apigatewayv2_stage" "this" {
   tags        = local.deployment_tags
 
   # Publish only after routes and invoke permissions exist.
-  depends_on = [aws_apigatewayv2_route.routes, aws_lambda_permission.v2_routes]
+  depends_on = [aws_lambda_permission.authorizers, aws_apigatewayv2_route.routes, aws_lambda_permission.v2_routes]
 }

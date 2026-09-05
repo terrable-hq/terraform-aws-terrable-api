@@ -1,0 +1,22 @@
+info:
+  name: POST staff
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{base_url}}"
+  auth: inherit
+  headers:
+    - name: Authorization
+      value: staff
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  timeout: 180000
+  followRedirects: false

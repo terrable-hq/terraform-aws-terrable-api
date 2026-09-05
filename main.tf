@@ -4,23 +4,11 @@ locals {
     (local.deployment_tag_key) = var.api_name
   }) : var.tags
 
-  http_routes = {
-    for route in flatten([
-      for name, handler in var.handlers : [
-        for method, path in handler.http : {
-          key     = "${upper(method)} ${path}"
-          method  = upper(method)
-          handler = name
-        }
-      ]
-    ]) : route.key => route
-  }
-
   api_gateway_v1_routes = var.api_gateway_v1 != null ? local.http_routes : {}
   api_gateway_v2_routes = var.api_gateway_v1 == null ? local.http_routes : {}
 
   api_gateway_v1_deployment_routes = {
-    for key, integration in aws_api_gateway_integration.routes : key => {
+    for key, integration in aws_api_gateway_integration.routes : key => merge({
       rest_api_id             = integration.rest_api_id
       resource_id             = integration.resource_id
       http_method             = integration.http_method
@@ -28,7 +16,11 @@ locals {
       integration_http_method = integration.integration_http_method
       type                    = integration.type
       uri                     = integration.uri
-    }
+      }, { for field, value in {
+        authorizer               = local.http_routes[key].authorizer
+        scopes                   = local.http_routes[key].scopes
+        authorizer_configuration = try(local.cognito_authorizers[local.http_routes[key].authorizer], local.lambda_authorizers[local.http_routes[key].authorizer], null)
+    } : field => value if local.http_routes[key].authorizer != null })
   }
 
   cors = var.cors == null ? null : {
@@ -149,7 +141,7 @@ resource "aws_api_gateway_deployment" "this" {
     }))
   }
 
-  depends_on = [aws_lambda_permission.routes, aws_api_gateway_integration_response.cors_preflight]
+  depends_on = [aws_lambda_permission.authorizers, aws_lambda_permission.routes, aws_api_gateway_integration_response.cors_preflight]
 
   lifecycle {
     create_before_destroy = true
@@ -168,10 +160,12 @@ resource "aws_api_gateway_stage" "this" {
 resource "aws_api_gateway_method" "routes" {
   for_each = local.api_gateway_v1_routes
 
-  rest_api_id   = aws_api_gateway_rest_api.this[0].id
-  resource_id   = aws_api_gateway_rest_api.this[0].root_resource_id
-  http_method   = each.value.method
-  authorization = "NONE"
+  rest_api_id          = aws_api_gateway_rest_api.this[0].id
+  resource_id          = aws_api_gateway_rest_api.this[0].root_resource_id
+  http_method          = each.value.method
+  authorization        = each.value.authorizer == null ? "NONE" : (contains(keys(local.cognito_authorizers), each.value.authorizer) ? "COGNITO_USER_POOLS" : "CUSTOM")
+  authorizer_id        = try(aws_api_gateway_authorizer.cognito[each.value.authorizer].id, aws_api_gateway_authorizer.lambda[each.value.authorizer].id, null)
+  authorization_scopes = length(each.value.scopes) == 0 ? null : each.value.scopes
 }
 
 resource "aws_api_gateway_method" "cors_preflight" {

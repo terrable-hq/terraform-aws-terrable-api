@@ -5,7 +5,7 @@
 Terrable API aims to provide the compact developer experience of a serverless application manifest while keeping infrastructure declarative, inspectable, and owned by Terraform. A module instance represents one API and, as the project grows, will connect concise handler definitions to API Gateway, Lambda, IAM, logging, and deployment artifacts.
 
 > [!IMPORTANT]
-> Terrable API is experimental and not yet ready for production use. It creates callable API Gateway V2 HTTP APIs or V1 REST APIs with bundled JavaScript/TypeScript Lambdas. Both support unauthenticated methods on `/` only; nested routes are not implemented.
+> Terrable API is experimental and not yet ready for production use. It creates callable API Gateway V2 HTTP APIs or V1 REST APIs with bundled JavaScript/TypeScript Lambdas. Both support methods on `/` with optional Cognito or Lambda authorization; nested routes are not implemented.
 
 ## Why Terrable API?
 
@@ -88,6 +88,96 @@ Both API versions accept `ANY`, `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `PO
 V2 routes are published automatically to the `$default` stage, so `api_endpoint` is callable without a stage suffix. V2 uses [Lambda payload format `2.0`](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html): handlers read the method from `event.requestContext.http.method` and the body from `event.body`.
 
 Set `api_gateway_v1 = {}` in the same module block to use a Regional V1 REST API instead. V1 routes are published to the named `default` stage and `api_endpoint` includes `/default`. Packaging, runtime settings, IAM and logs are shared between both versions.
+
+### Authorization inheritance
+
+```hcl
+authorizers = {
+  Customers = {
+    cognito = {
+      user_pool_arn = var.customer_pool_arn
+      client_ids   = [var.web_client_id] # V2 only; omit for V1.
+    }
+  }
+  Staff = {
+    lambda = {
+      source                  = "./src/StaffAuthorizer.ts"
+      cache_ttl_seconds       = 0
+      payload_format_version  = "2.0" # V2 only.
+      enable_simple_responses = true  # V2 only.
+    }
+  }
+}
+
+handlers = {
+  Account = {
+    source     = "./src/Account.ts"
+    authorizer = "Customers"
+    scopes     = ["account/read"]
+    http = {
+      GET    = "/"
+      POST   = { path = "/", scopes = ["account/write"] }
+      DELETE = { path = "/", authorizer = "Staff" }
+      HEAD   = { path = "/", authorizer = null }
+    }
+  }
+}
+```
+
+
+Handlers can set `authorizer` and `scopes` defaults. HTTP methods accept the existing
+`GET = "/"` shorthand or an object containing `path`, optional `authorizer`, and
+optional `scopes`. These forms can be mixed within and across handlers.
+
+Omitted method settings inherit. An explicit `authorizer = null` makes a method
+public and clears inherited scopes. Explicit scopes replace the entire list;
+`[]` or `null` clears it. Selecting a different authorizer starts with no scopes
+unless the method supplies them; repeating the same authorizer retains defaults.
+When forwarding routes through your own Terraform variables, preserve omitted
+attributes: an upstream `optional(string)` can insert `authorizer = null`, which
+this interface deliberately interprets as public.
+
+Non-empty scopes require Cognito authorization. API Gateway accepts a token
+matching at least one configured scope; the list is not an all-scopes requirement.
+Unknown references, misspelled
+fields, and duplicate method/path declarations are rejected.
+
+Named `authorizers` contain exactly one `cognito` or `lambda` definition. A Cognito
+definition accepts `user_pool_arn`, optional `identity_source` (Authorization header
+by default), and **V2-only required** `client_ids`. V2 uses the pool issuer and
+client IDs as JWT audiences. V1 uses native Cognito user-pool authorization and
+rejects `client_ids`; it does not provide equivalent audience enforcement. Pools
+and app clients remain caller-owned. Scopes are set on handlers or HTTP methods.
+
+Lambda authorizers define `source` directly under `authorizers.<name>.lambda`,
+with optional `timeout`, `environment_variables`, `policies`, and `inline_policies`.
+They inherit module-wide function defaults and policy/environment merge rules,
+receive their own role and logs, and have no HTTP integration. Names use
+`<api_name>-authorizer-<name>` and cannot collide with handler names.
+
+`type` defaults to `REQUEST`; V1 also accepts `TOKEN`. `identity_sources` is a
+list of API-native expressions, defaulting to the Authorization header.
+`cache_ttl_seconds` defaults to `0` (disabled), and accepts integers up to 3600.
+V2 `payload_format_version` defaults to `2.0`; simple responses default to enabled
+for `2.0` and disabled for `1.0`. Set `enable_simple_responses = false` for policy
+responses with `2.0`. V1 rejects both V2-only settings and always requires policies.
+V1 TOKEN also accepts `identity_validation_expression`.
+
+Caching is shared according to the explicit identity sources. For V2 decisions
+that vary by route, include `$context.routeKey` alongside the identity header;
+for V1 REQUEST use `context.httpMethod` (only root paths are currently supported).
+TOKEN policies with caching must cover all methods that reuse the token.
+The AWS provider models V2 identity sources as a set; their declaration order is
+not a stable V2 API contract. V1 preserves the supplied order in its expression.
+
+A V2 simple-response authorizer exports `handler` and returns
+`{ isAuthorized: boolean, context?: object }`. V1 and V2 policy-response modes
+return `principalId`, an IAM `policyDocument`, and optional `context`. Authorizer
+payload format is independent of the HTTP handler's integration payload format.
+With V1 REQUEST caching disabled, missing identity values reach your function;
+return a deny policy to reject them. V2 validates configured identity sources
+before invocation. See [AWS Lambda authorizers](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-use-lambda-authorizer.html)
+and [HTTP API authorizers](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-lambda-authorizer.html).
 
 ### Cross-origin requests
 
@@ -371,7 +461,8 @@ Inputs:
 | `acm_certificate` | `object({ existing_arn?, managed? })` | No | Choose an existing ACM certificate ARN or manage one DNS-validated certificate with `managed.domain_name` and `managed.hosted_zone_id`. The modes are mutually exclusive. |
 | `api_gateway_v1` | `object({ endpoint_type?, vpc_endpoint_ids?, resource_policy? })` | No | Selects a V1 REST API. Defaults to `REGIONAL`; also supports `EDGE` and `PRIVATE`. Private APIs require endpoint IDs and a JSON resource policy. |
 | `cors` | `object({ allow_origins, allow_methods?, allow_headers?, expose_headers?, allow_credentials?, max_age? })` | No | Cross-origin policy. V2 uses native API CORS; V1 creates a root preflight response and requires proxy handlers to return actual-response headers. |
-| `handlers` | `map(object)` | No | Handler sources, HTTP method-to-root-path mappings, optional per-handler timeout overrides, and optional handler-specific environment variables. Bundled and deployed for V1 or V2. |
+| `authorizers` | object | No | Named Cognito or Lambda definitions, referenced by handler defaults and inline method overrides. |
+| `handlers` | object | No | Handler sources, mixed shorthand/object root routes, authorization defaults, optional per-handler timeout overrides, and optional handler-specific environment variables. Bundled and deployed for V1 or V2. |
 | `runtime` | `string` | No | AWS Lambda runtime identifier for every handler; defaults to `nodejs24.x`. |
 | `timeout` | `number` | No | Lambda timeout in whole seconds used when a handler has no override; accepts `1`-`900` and defaults to `3`. |
 | `global_environment_variables` | `map(string)` | No | Sensitive environment variables applied to every handler; handler-specific values override matching keys. |
@@ -414,7 +505,7 @@ The Floci test mounts the engine's Docker-compatible socket so it can launch rea
 # Fast Terraform contract tests with mocked providers
 make test
 
-# Deploy API, CORS, timeout, and IAM scenarios through Floci and Bruno, then tear them down
+# Deploy API, CORS, timeout, IAM and authorizer scenarios through Floci and Bruno, then tear them down
 make test-floci
 
 # Verify signed provider checksums for Linux AMD64 and ARM64 containers
@@ -424,19 +515,21 @@ make test-locks
 make test-all
 ```
 
-Run one integration scenario with `./scripts/test-floci.sh http-api`, `./scripts/test-floci.sh rest-api-regional`, `./scripts/test-floci.sh rest-api-edge`, `./scripts/test-floci.sh rest-api-cors`, `./scripts/test-floci.sh handler-timeouts`, or `./scripts/test-floci.sh iam-policies`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+Run one integration scenario with `./scripts/test-floci.sh <scenario>`, where `<scenario>` is `http-api`, `rest-api-regional`, `rest-api-edge`, `rest-api-cors`, `handler-timeouts`, `iam-policies`, `authorizers-v1`, or `authorizers-v2`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
 
 ### Continuous integration
 
-The `Test` workflow runs Terraform tests, provider-lock verification and a six-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, V1 CORS, handler timeouts, and IAM policies. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno checks, and destroy the deployment. The ordinary API scenarios also update an imported source file and verify the changed responses. The CORS scenario invokes the managed V1 preflight and verifies actual proxy-response headers; the V2 scenario independently inspects the complete native CORS policy. Floci 1.7.0 persists V2 CORS but does not implement its native preflight response, and its V1 data plane routes the mock preflight but omits configured integration-response headers, so exact header mappings remain covered by Terraform contract tests. Floci also cannot delete preflight response resources directly, so the disposable CORS fixture forgets those children immediately before destroy and relies on parent REST API deletion to remove them. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
+The `Test` workflow runs Terraform tests, provider-lock verification and an eight-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, V1 CORS, handler timeouts, IAM policies, and V1/V2 authorizers. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno checks, and destroy the deployment. The ordinary API scenarios also update an imported source file and verify the changed responses. The CORS scenario invokes the managed V1 preflight and verifies actual proxy-response headers; the V2 scenario independently inspects the complete native CORS policy. Floci 1.7.0 persists V2 CORS but does not implement its native preflight response, and its V1 data plane routes the mock preflight but omits configured integration-response headers, so exact header mappings remain covered by Terraform contract tests. Floci also cannot delete preflight response resources directly, so the disposable CORS fixture forgets those children immediately before destroy and relies on parent REST API deletion to remove them. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
 
-`make test-floci` runs all six scenarios sequentially locally. Provider caching is optional:
+`make test-floci` runs all eight scenarios sequentially locally. Provider caching is optional:
 
 ```shell
 TERRABLE_PROVIDER_CACHE_DIR="$PWD/.terrable/provider-cache" make test-floci
 ```
 
-Each scenario owns its emulator, network, state, source copy, build artifacts and reports. The harness attempts destroy and container/network cleanup on every failure path. Apply and destroy use `-parallelism=1` for a known Floci REST-method race; module consumers retain Terraform's normal parallelism.
+Each scenario owns its emulator, network, state, source copy, build artifacts and reports. The harness attempts destroy on failure; if teardown fails, it retains the state and emulator and reports their location for recovery. Apply and destroy use `-parallelism=1` for a known Floci REST-method race; module consumers retain Terraform's normal parallelism.
+
+The shared `scripts/test-floci.sh` runner selects the scenario once and owns engine setup, apply, command helpers, reports and cleanup. Each `tests/integration/floci/<fixture>/test.sh` keeps its configuration and test sequence beside the Terraform it exercises. Configuration selects a test function and, when needed, source-preparation and pre-destroy functions. REST and HTTP authorizers have separate test sequences, so their different status codes and Floci workarounds do not leak into the common lifecycle. The REST-only plan checker lives in the authorizer fixture too. To add a scenario, register its configuration function in the runner and add it to the CI matrix; put its assertions and updates in the fixture. Bruno continues to own HTTP assertions, and AWS CLI checks inspect deployed resource configuration independently.
 
 ### Provider lock files
 
@@ -515,6 +608,45 @@ With Colima already running, select Docker explicitly:
 DOCKER_CONTEXT=colima TERRABLE_CONTAINER_ENGINE=docker make test-all
 ```
 
+### Authorization verification
+
+Run `./scripts/test-floci.sh authorizers-v1` or `authorizers-v2` (also included in
+`make test-all` and CI). Both independently inspect deployed authorizers, route
+bindings and invocation permissions through AWS CLI, then use the stored Bruno
+requests for allow/deny decisions, method overrides and authorization changes.
+V2 requires a no-drift plan. V1 checks every planned change and permits only the
+known default integration timeout read-back difference (0 versus 29000 ms); it
+does not claim strict no drift. The real-AWS lifecycle requires strict no drift
+for both APIs.
+
+Pinned Floci 1.7.0 has explicit acceptance limits:
+
+- Its dispatcher sends HEAD through GET. HEAD's public binding is inspected;
+  public HEAD behavior is covered by the real-AWS fixture.
+- REST Cognito enforcement is absent, and route scopes are not reliably retained.
+  Floci checks Cognito configuration without scopes; token/signature/scope
+  enforcement is verified on AWS. V2 missing-token rejection is checked in Bruno.
+- REST DeleteAuthorizer is not implemented. Only the disposable fixture's
+  authorizer child records are removed from Terraform state at teardown; Terraform
+  destroys the API/functions and the isolated emulator is removed. Native
+  authorizer deletion remains part of real-AWS acceptance.
+- The fixture sets a nonempty environment to avoid Floci's existing empty-block
+  read-back difference. Production configuration has no emulator-specific changes.
+
+Run `make test-aws-authorizers` explicitly with `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY`, `AWS_REGION` and optional `AWS_SESSION_TOKEN`. This uses
+pinned Terraform/AWS CLI/Node containers, creates disposable REST and HTTP APIs,
+Cognito pools/domains/clients and Lambdas in a commercial AWS region, and may incur
+AWS charges. The fixture owns these identities; the module consumes their ARNs/IDs.
+
+AWS acceptance independently inspects authorizers, exercises valid/wrong-client/
+wrong-issuer/insufficient-scope/tampered-signature tokens, public HEAD overrides,
+Lambda modes, cache reuse and identity isolation, then changes authorization,
+requires no drift and destroys all resources. Tokens and secrets are kept in a
+private temporary directory and are not printed. Failed cleanup retains sensitive
+state plus a cleanup log for recovery. An unrun AWS lifecycle is not evidence of
+security enforcement, even when Terraform and Floci tests pass.
+
 ## Development approach
 
 Every feature is delivered as one narrow observable behaviour:
@@ -541,7 +673,8 @@ The project is progressing through independently testable vertical slices:
 - [x] Managed DNS-validated or caller-owned existing ACM certificates.
 - [x] Native V2 and managed V1 CORS preflight configuration, with explicit Lambda proxy response ownership for V1.
 - [ ] Per-handler log retention and memory configuration.
-- [ ] Per-route JWT, Lambda, Cognito, and IAM authorization.
+- [x] Cognito and Lambda authorizers with handler defaults and per-method overrides.
+- [ ] IAM route authorization.
 - [ ] Nested REST resources, custom domains, and Route53 API aliases.
 - [ ] Real-AWS release integration tests and Terraform Registry publication.
 
