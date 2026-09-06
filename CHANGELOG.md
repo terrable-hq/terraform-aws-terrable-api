@@ -2,6 +2,8 @@
 
 ## 06/09/2026
 
+- Add independent rate/cron schedules with optional JSON payloads, enablement, deployment-tagged EventBridge rules and rule-scoped Lambda invoke permissions. Handlers can omit HTTP routes and keep their lifecycle when schedules are removed.
+- Cover scheduled resources and actual timer delivery with Terraform contract tests and an independent AWS CLI Floci scenario in CI.
 - Support SQS-triggered handlers without HTTP routes, using managed standard queues or caller-owned standard/FIFO queue ARNs.
 - Add queue-scoped consumption permissions, timeout-aware visibility defaults, batching, partial batch responses, concurrency controls, and optional dead-letter redrive configuration. Reserve the `sqs` inline policy name alongside `logs`.
 - Configure named SQS inputs inside each handler, default to caller-owned queues (`managed = false`), and expose structured queue, DLQ and mapping identifiers by handler/input name.

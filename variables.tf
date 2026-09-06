@@ -204,7 +204,7 @@ variable "global_environment_variables" {
 }
 
 variable "handlers" {
-  description = "JavaScript/TypeScript handlers exporting handler, with optional named SQS inputs and shorthand or expanded root routes, handler authorization defaults, optional timeout overrides, and optional environment variables. Sources are relative to the root Terraform configuration."
+  description = "JavaScript/TypeScript handlers exporting handler, with optional named SQS inputs and optional shorthand or expanded root routes, handler authorization defaults, optional timeout overrides, and optional environment variables. Sources are relative to the root Terraform configuration."
   # HTTP values are deliberately heterogeneous. Keep omission distinct from null;
   # converting to optional object attributes would erase public overrides.
   type     = any
@@ -295,7 +295,7 @@ variable "handlers" {
         )]), false
       )
     ])
-    error_message = "Handlers require a source string and an optional HTTP object; only documented handler/route fields and correctly typed settings are accepted."
+    error_message = "Handlers require a source string and may include an HTTP object; only documented handler/route fields and correctly typed settings are accepted."
   }
   validation {
     condition     = try(length(flatten([for h in values(var.handlers) : [for m in keys(try(h.http, {})) : upper(m)]])) == length(distinct(flatten([for h in values(var.handlers) : [for m in keys(try(h.http, {})) : upper(m)]]))), false)
