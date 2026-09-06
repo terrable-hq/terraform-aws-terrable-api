@@ -1,0 +1,31 @@
+info:
+  name: PUT Unicode body
+  type: http
+  seq: 6
+
+http:
+  method: PUT
+  url: "{{base_url}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: text/plain
+  body:
+    type: text
+    data: "café — こんにちは 🌍"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body
+      operator: eq
+      value: "{{expected_prefix}}:PUT:café — こんにちは 🌍"
+    - expression: res.headers['content-type']
+      operator: contains
+      value: text/plain
+
+settings:
+  timeout: 180000
+  followRedirects: false

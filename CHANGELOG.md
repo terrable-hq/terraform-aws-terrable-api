@@ -5,6 +5,10 @@
 - Support SQS-triggered handlers without HTTP routes, using managed standard queues or caller-owned standard/FIFO queue ARNs.
 - Add queue-scoped consumption permissions, timeout-aware visibility defaults, batching, partial batch responses, concurrency controls, and optional dead-letter redrive configuration. Reserve the `sqs` inline policy name alongside `logs`.
 - Expose queue and mapping identifiers, add focused Terraform contracts, and verify independent deployed configuration and message delivery in a disposable Floci scenario.
+- Require authorized GET, POST and DELETE requests to return the expected handler marker on both API versions, rather than accepting any successful response.
+- Rename the shared V1/V2 Bruno folder to `API Requests`, remove the empty placeholder, and cover empty, JSON and Unicode payloads with exact response and content-type assertions.
+- Retain CORS reports separately from the shared API request results.
+- Pair Bruno timeout failures with successful short calls to the same handlers so broken handler startup cannot masquerade as timeout coverage.
 
 ## 05/09/2026
 

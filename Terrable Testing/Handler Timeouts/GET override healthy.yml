@@ -1,11 +1,11 @@
 info:
-  name: GET root
+  name: GET override completes below timeout
   type: http
   seq: 1
 
 http:
   method: GET
-  url: "{{base_url}}"
+  url: "{{base_url}}?fast=true"
   auth: inherit
 
 runtime:
@@ -15,8 +15,8 @@ runtime:
       value: "200"
     - expression: res.body
       operator: eq
-      value: "{{expected_prefix}}:GET:"
+      value: handler completed
 
 settings:
-  timeout: 180000
+  timeout: 30000
   followRedirects: false

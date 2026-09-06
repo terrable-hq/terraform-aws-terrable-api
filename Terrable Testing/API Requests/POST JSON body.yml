@@ -1,0 +1,31 @@
+info:
+  name: POST JSON body
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{base_url}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: text
+    data: "{\"message\":\"hello\",\"count\":2}"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body
+      operator: eq
+      value: "{{expected_prefix}}:POST:{\"message\":\"hello\",\"count\":2}"
+    - expression: res.headers['content-type']
+      operator: contains
+      value: text/plain
+
+settings:
+  timeout: 180000
+  followRedirects: false

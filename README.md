@@ -633,13 +633,20 @@ make test-locks
 
 ### Behaviour integration tests
 
-`Terrable Testing/API Gateway V1` contains the GET/POST/PUT requests and response assertions used for both API versions. `Terrable Testing/Handler Timeouts` contains the global-fallback and handler-override timeout checks. `Terrable Testing/IAM Policies` contains the three handler-specific policy decision checks. The containerized Bruno runner selects the relevant folder, joins the disposable Floci network, and receives the deployed endpoint; no URL editing or host installation is needed.
+`Terrable Testing/API Requests` contains the shared V1/V2 GET/POST/PUT checks, including empty, JSON and Unicode request bodies. Each request checks the exact returned body and status plus the response content type. `Terrable Testing/Handler Timeouts` contains the global-fallback and handler-override timeout checks. `Terrable Testing/IAM Policies` contains the three handler-specific policy decision checks. The containerized Bruno runner selects the relevant folder, joins the disposable Floci network, and receives the deployed endpoint; no URL editing or host installation is needed.
+
+For local use, open this checkout's `Terrable Testing` directory in Bruno. The requests are the same files CI runs; there is no generated collection or separate assertion script. `Test.base_url` is deliberately blank because each disposable deployment gets its own endpoint.
+
+- Run `make test-floci` for all nine deployed scenarios, or `./scripts/test-floci.sh http-api` for one. The runner supplies the endpoint, selects the appropriate folders, saves JUnit reports, and tears down the deployment.
+- For a deployment you already have running, select the `Test` environment in Bruno and set `base_url` and `expected_prefix` to match that fixture. Run the matching folder; the folders target different fixture deployments and are not one collection-wide sequence.
+- `./scripts/bruno.sh <api-endpoint> [expected-prefix]` runs `API Requests` against an existing fixture endpoint. `TERRABLE_BRUNO_FOLDER` selects another folder.
+- `make test` runs only the fast unit checks; `make test-all` also verifies provider locks and runs every Floci scenario.
 
 Each API-version scenario verifies the control-plane and observable behaviour:
 
 1. Apply an ordinary consumer configuration.
 2. Read the API through a separate AWS CLI container and verify its identity and API/protocol type; the V1 scenarios require their selected `REGIONAL` or `EDGE` configuration.
-3. Call GET, POST and PUT and require their expected status and complete response body.
+3. Call GET, POST and PUT with ordinary, empty, JSON and Unicode bodies and require their expected status, complete response body and content type.
 4. Change an imported TypeScript file and apply again.
 5. Call the same endpoints and require the updated response.
 6. Destroy the deployment and clean up its disposable environment.
@@ -648,7 +655,9 @@ This proves that Terraform creates both public V1 endpoint types and the V2 API 
 
 The IAM scenario deploys three V2 handlers with different combinations of global and local managed and inline policies. An independent AWS CLI container requires the exact attached-policy ARNs and inline-policy names for each role. Each Lambda then asks Floci's enabled IAM evaluator for decisions on distinct actions, and Bruno requires all 24 expected handler identities, allows, and denials before the deployment is destroyed. This checks policy attachment and effective composition through the emulator while retaining the unit cases for malformed documents, name collisions, deduplication, and policy removal.
 
-The handler-timeouts scenario deploys two V2 handlers that each wait five seconds: one has a 2-second override and one inherits the module-wide 3-second timeout. An independent AWS CLI container first requires those exact deployed Lambda settings. Bruno then invokes both routes and requires API Gateway's `502` internal-error response, proving neither handler reaches its success response before Floci terminates it.
+The V1/V2 authorizer collections require allowed GET, POST and DELETE requests to return the protected handler marker, not merely `200`. These run alongside denied/missing-token checks and the authorization-update scenario.
+
+The handler-timeouts scenario deploys two V2 handlers that each wait five seconds: one has a 2-second override and one inherits the module-wide 3-second timeout. An independent AWS CLI container first requires those exact deployed Lambda settings. Bruno first calls each handler with `?fast=true` (a 100ms wait) and requires `200` with the exact completion body, then calls it without the flag and requires `502`. A handler that cannot start or return a valid proxy response therefore fails the healthy check instead of passing as a timeout. The HTTP status alone does not identify the failure cause; the paired calls and independent timeout configuration check provide the evidence together.
 
 V2 uses API Gateway payload format `2.0`; its fixture reads `event.requestContext.http.method`. V1 retains the payload 1.0 `event.httpMethod` contract. Floci exercises these same event shapes, so the HTTP tests no longer contain a payload-format fallback.
 
