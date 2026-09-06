@@ -42,6 +42,82 @@ module "example_api" {
 
 This is the target API, not the current released feature set. Module Registry publication and nested HTTP routes are still on the roadmap.
 
+## SQS handlers
+
+Handlers may omit `http`. Configure queue triggers independently by referencing a
+handler name in `sqs_triggers`; the same handler can also have HTTP routes or consume
+multiple queues. The module still creates its selected API Gateway API.
+
+```hcl
+handlers = {
+  Worker = { source = "./src/Worker.ts", timeout = 30 }
+}
+sqs_triggers = {
+  Jobs = {
+    handler = "Worker"
+    queue   = {} # Create a standard queue named <api_name>-Jobs.
+    report_batch_item_failures = true
+  }
+  Imported = {
+    handler   = "Worker"
+    queue_arn = aws_sqs_queue.existing.arn
+    batch_size = 5
+  }
+}
+```
+
+Set exactly one of `queue` or `queue_arn`. Managed queues use SQS-managed encryption
+and deployment tags. `queue` accepts `name`, `visibility_timeout_seconds`,
+`dead_letter_queue_arn` (a caller-owned standard queue), and `max_receive_count`
+(default 5). Without an override, visibility is six times the effective handler
+timeout plus the batching window. Existing queues remain caller-owned: configure
+their visibility, encryption, redrive policy and any cross-account queue policy
+outside this module. Managed queue creation supports standard queues; existing
+standard and FIFO queues can be referenced by ARN.
+
+Each trigger accepts `enabled` (default true), `batch_size` (default 10),
+`maximum_batching_window_in_seconds` (default 0), `maximum_concurrency` (optional,
+2–1000), and `report_batch_item_failures` (default false). Standard batches above
+10 require a window of at least one second; FIFO queues allow at most 10 records
+and no batching window. Disabling a mapping preserves its queue and permissions.
+
+Enable partial batch failures only when the handler returns the failed message IDs:
+
+```typescript
+export const handler = async (event) => {
+  const batchItemFailures = [];
+  for (const record of event.Records) {
+    try {
+      await processMessage(JSON.parse(record.body));
+    } catch {
+      batchItemFailures.push({ itemIdentifier: record.messageId });
+    }
+  }
+  return { batchItemFailures };
+};
+```
+
+Delivery is at least once, so processing must be idempotent. An uncaught exception
+fails the whole batch. FIFO handlers must stop after the first failure and return
+failed and unprocessed IDs to preserve ordering. Queue redrive policies govern
+poison-message handling. Follow [AWS's SQS configuration guidance](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-configure.html)
+for visibility and [partial batch response guidance](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-errorhandling.html)
+for retry semantics.
+
+Terrable grants each consuming handler only `sqs:ReceiveMessage`,
+`sqs:DeleteMessage`, and `sqs:GetQueueAttributes` on its source queues. The inline
+policy names `logs` and `sqs` are reserved (case-insensitively). Queues must be in
+the Lambda Region. For customer-managed KMS encryption, add narrowly scoped
+`kms:Decrypt` permission using handler policies and configure the key policy.
+Cross-account queues also need a caller-managed resource policy.
+
+Outputs `sqs_queue_arns` and `sqs_event_source_mapping_ids` contain every trigger;
+`sqs_queue_urls` contains only managed queues. Run `./scripts/test-floci.sh sqs`
+for independent AWS CLI queue/mapping/IAM checks, delivery from both queue modes
+to the Lambda log, a no-drift plan, and teardown. This does not establish real-AWS
+FIFO ordering, partial failure retries, DLQ redrive, KMS or cross-account behavior.
+The fixture requires host Python 3 for JSON assertions.
+
 ## What works today
 
 By default, the module creates one API Gateway V2 HTTP API. Without handlers it remains empty:
@@ -438,7 +514,7 @@ module "api" {
 
 `global_policies` and each handler's `policies` are maps of managed policy ARNs. Terrable deduplicates an ARN supplied through both scopes for the same role and treats these maps as the complete managed-policy attachment set for its module-owned role; out-of-band managed policy attachments are removed on the next apply. Map keys must not collide between the global and local scope of one handler.
 
-`global_inline_policies` and each handler's `inline_policies` are maps of IAM policy JSON strings. The map key becomes the inline policy name, so `data.aws_iam_policy_document.example.json` can be passed directly. Names must meet IAM's 1-128 character requirements, must be unique without relying on letter case, must not collide between scopes, and cannot be `logs`, which Terrable reserves for its logging permission. Invalid JSON is rejected during input validation.
+`global_inline_policies` and each handler's `inline_policies` are maps of IAM policy JSON strings. The map key becomes the inline policy name, so `data.aws_iam_policy_document.example.json` can be passed directly. Names must meet IAM's 1-128 character requirements, must be unique without relying on letter case, must not collide between scopes, and cannot be `logs` or `sqs`, which Terrable reserves for its logging and queue-consumption permissions. Invalid JSON is rejected during input validation.
 
 Omitting all four maps preserves the existing least-privilege role with only its per-handler logging permission. Supplying a custom execution role is not supported.
 
@@ -462,7 +538,8 @@ Inputs:
 | `api_gateway_v1` | `object({ endpoint_type?, vpc_endpoint_ids?, resource_policy? })` | No | Selects a V1 REST API. Defaults to `REGIONAL`; also supports `EDGE` and `PRIVATE`. Private APIs require endpoint IDs and a JSON resource policy. |
 | `cors` | `object({ allow_origins, allow_methods?, allow_headers?, expose_headers?, allow_credentials?, max_age? })` | No | Cross-origin policy. V2 uses native API CORS; V1 creates a root preflight response and requires proxy handlers to return actual-response headers. |
 | `authorizers` | object | No | Named Cognito or Lambda definitions, referenced by handler defaults and inline method overrides. |
-| `handlers` | object | No | Handler sources, mixed shorthand/object root routes, authorization defaults, optional per-handler timeout overrides, and optional handler-specific environment variables. Bundled and deployed for V1 or V2. |
+| `handlers` | object | No | Handler sources, optional mixed shorthand/object root routes, authorization defaults, optional per-handler timeout overrides, and optional handler-specific environment variables. Bundled and deployed for V1 or V2. |
+| `sqs_triggers` | `map(object)` | No | Named handler references with exactly one managed `queue` configuration or existing `queue_arn`, plus optional batching and failure-handling settings. |
 | `runtime` | `string` | No | AWS Lambda runtime identifier for every handler; defaults to `nodejs24.x`. |
 | `timeout` | `number` | No | Lambda timeout in whole seconds used when a handler has no override; accepts `1`-`900` and defaults to `3`. |
 | `global_environment_variables` | `map(string)` | No | Sensitive environment variables applied to every handler; handler-specific values override matching keys. |
@@ -480,6 +557,9 @@ Outputs:
 | `api_id` | API Gateway API ID. |
 | `api_endpoint` | V1 `default` stage URL, or the V2 API endpoint. `null` for V1 without routes; V2 retains its endpoint but is not callable without routes. |
 | `execution_arn` | API Gateway execution ARN. |
+| `sqs_queue_arns` | Queue ARNs keyed by trigger name. |
+| `sqs_queue_urls` | URLs of managed queues keyed by trigger name. |
+| `sqs_event_source_mapping_ids` | Event-source mapping UUIDs keyed by trigger name. |
 | `custom_domain` | Domain name, DNS target and hosted zone ID, and mapped HTTPS URL; `null` when omitted. |
 | `acm_certificate_arn` | Validated managed ACM certificate ARN or caller-supplied existing ARN; `null` when omitted. |
 | `acm_certificate_domain_name` | Managed certificate domain name; `null` for existing certificates and when omitted. |
@@ -493,6 +573,7 @@ Selecting V1 replaces the V2 API rather than upgrading it in place; review the p
 ### Requirements
 
 - GNU Make.
+- Python 3 for the SQS integration fixture.
 - Docker or Podman with a running container engine.
 
 Terraform, Floci, the AWS CLI and Bruno run in pinned upstream container images; provider versions are recorded in the dependency lock files. A host Terraform, AWS CLI, Bruno, Node.js, Rolldown, Java or Maven installation is not required.

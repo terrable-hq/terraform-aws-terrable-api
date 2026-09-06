@@ -1,5 +1,11 @@
 # Changelog
 
+## 06/09/2026
+
+- Support SQS-triggered handlers without HTTP routes, using managed standard queues or caller-owned standard/FIFO queue ARNs.
+- Add queue-scoped consumption permissions, timeout-aware visibility defaults, batching, partial batch responses, concurrency controls, and optional dead-letter redrive configuration. Reserve the `sqs` inline policy name alongside `logs`.
+- Expose queue and mapping identifiers, add focused Terraform contracts, and verify independent deployed configuration and message delivery in a disposable Floci scenario.
+
 ## 05/09/2026
 
 - Keep Floci scenario setup, assertions and emulator workarounds beside their Terraform fixtures; select each scenario once in the shared lifecycle runner.
