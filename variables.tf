@@ -204,7 +204,7 @@ variable "global_environment_variables" {
 }
 
 variable "handlers" {
-  description = "JavaScript/TypeScript handlers exporting handler, with shorthand or expanded root routes, handler authorization defaults, optional timeout overrides, and optional environment variables. Sources are relative to the root Terraform configuration."
+  description = "JavaScript/TypeScript handlers exporting handler, with optional shorthand or expanded root routes, handler authorization defaults, optional timeout overrides, and optional environment variables. Sources are relative to the root Terraform configuration."
   # HTTP values are deliberately heterogeneous. Keep omission distinct from null;
   # converting to optional object attributes would erase public overrides.
   type     = any
@@ -224,7 +224,7 @@ variable "handlers" {
       for name in try(keys(var.handlers), []) : try(
         length(setsubtract(keys(var.handlers[name]), ["source", "http", "timeout", "policies", "inline_policies", "environment_variables", "authorizer", "scopes"])) == 0 &&
         var.handlers[name].source != null && var.handlers[name].source == tostring(var.handlers[name].source) && trimspace(var.handlers[name].source) != "" &&
-        can(keys(var.handlers[name].http)) &&
+        can(keys(try(var.handlers[name].http, {}))) &&
         (try(var.handlers[name].timeout, null) == null ? true : can(tonumber(var.handlers[name].timeout))) &&
         (try(var.handlers[name].authorizer, null) == null ? true : var.handlers[name].authorizer == tostring(var.handlers[name].authorizer)) &&
         (try(var.handlers[name].scopes, null) == null ? true : can(tolist(var.handlers[name].scopes)) && alltrue([for scope in var.handlers[name].scopes : scope != null && scope == tostring(scope) && trimspace(scope) != ""])) &&
@@ -232,7 +232,7 @@ variable "handlers" {
           try(var.handlers[name][field], null) == null ? true :
           alltrue([for value in values(var.handlers[name][field]) : value != null && can(tostring(value))])
         ]) &&
-        alltrue([for route in values(var.handlers[name].http) : try(
+        alltrue([for route in values(try(var.handlers[name].http, {})) : try(
           can(tostring(route)) ? route != null && route == tostring(route) : (
             length(setsubtract(keys(route), ["path", "authorizer", "scopes"])) == 0 &&
             route.path != null && route.path == tostring(route.path) &&
@@ -242,17 +242,17 @@ variable "handlers" {
         )]), false
       )
     ])
-    error_message = "Handlers require a source string and an HTTP object; only documented handler/route fields and correctly typed settings are accepted."
+    error_message = "Handlers require a source string and may include an HTTP object; only documented handler/route fields and correctly typed settings are accepted."
   }
   validation {
-    condition     = try(length(flatten([for h in values(var.handlers) : [for m in keys(h.http) : upper(m)]])) == length(distinct(flatten([for h in values(var.handlers) : [for m in keys(h.http) : upper(m)]]))), false)
+    condition     = try(length(flatten([for h in values(var.handlers) : [for m in keys(try(h.http, {})) : upper(m)]])) == length(distinct(flatten([for h in values(var.handlers) : [for m in keys(try(h.http, {})) : upper(m)]]))), false)
     error_message = "Each normalized HTTP method/path must be declared exactly once."
   }
   validation {
     condition = try(alltrue([for h in values(var.handlers) :
       (try(h.authorizer, null) == null ? true : contains(keys(var.authorizers), h.authorizer)) &&
       (try(length(h.scopes), 0) == 0 ? true : try(var.authorizers[h.authorizer].cognito, null) != null) &&
-      alltrue([for r in values(h.http) :
+      alltrue([for r in values(try(h.http, {})) :
         (try(r.authorizer, null) == null ? true : contains(keys(var.authorizers), r.authorizer)) &&
         (try(length(r.scopes), 0) == 0 ? true : try(var.authorizers[try(r.authorizer, h.authorizer)].cognito, null) != null)
       ])
@@ -264,11 +264,11 @@ variable "handlers" {
     error_message = "Handler timeouts must be whole seconds between 1 and 900."
   }
   validation {
-    condition     = try(alltrue(flatten([for h in values(var.handlers) : [for m in keys(h.http) : contains(["ANY", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"], upper(m))]])), false)
+    condition     = try(alltrue(flatten([for h in values(var.handlers) : [for m in keys(try(h.http, {})) : contains(["ANY", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"], upper(m))]])), false)
     error_message = "Handler HTTP methods must be one of ANY, DELETE, GET, HEAD, OPTIONS, PATCH, POST, or PUT."
   }
   validation {
-    condition     = try(alltrue(flatten([for h in values(var.handlers) : [for r in values(h.http) : try(r.path, r) == "/"]])), false)
+    condition     = try(alltrue(flatten([for h in values(var.handlers) : [for r in values(try(h.http, {})) : try(r.path, r) == "/"]])), false)
     error_message = "API Gateway V1 and V2 currently support only the root path (/)."
   }
   validation {

@@ -2,6 +2,9 @@
 
 ## 06/09/2026
 
+- Add independent rate/cron schedules with optional JSON payloads, enablement, deployment-tagged EventBridge rules and rule-scoped Lambda invoke permissions. Handlers can omit HTTP routes and keep their lifecycle when schedules are removed.
+- Cover scheduled resources and actual timer delivery with Terraform contract tests and an independent AWS CLI Floci scenario in CI.
+
 - Require authorized GET, POST and DELETE requests to return the expected handler marker on both API versions, rather than accepting any successful response.
 - Rename the shared V1/V2 Bruno folder to `API Requests`, remove the empty placeholder, and cover empty, JSON and Unicode payloads with exact response and content-type assertions.
 - Retain CORS reports separately from the shared API request results.
