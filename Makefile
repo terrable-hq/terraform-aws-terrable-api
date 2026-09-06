@@ -11,6 +11,7 @@ test: test-unit
 
 test-unit:
 	./scripts/test-unit.sh
+	$(MAKE) test-pruning
 
 test-floci:
 	./scripts/test-floci.sh
@@ -18,7 +19,7 @@ test-floci:
 test-locks:
 	bash ./scripts/test-provider-locks.sh
 
-test-all: test-locks test-unit test-floci test-pruning
+test-all: test-locks test-unit test-floci
 
 test-pruning:
 	python3 tests/integration/floci/prune_versions.py
