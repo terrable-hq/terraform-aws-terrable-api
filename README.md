@@ -474,6 +474,74 @@ The module uses [`terrable-hq/packager` 0.2.0](https://registry.terraform.io/pro
 - Each Lambda has its own execution role, Terraform-managed `/aws/lambda/<function-name>` log group, and permission to create execution-environment-specific streams and write events only within that group. Set the module-wide `log_retention_days` input to change every handler log group's retention from the 14-day default; application IAM can be added as described below. Memory configuration is not exposed yet.
 - Function and role names are `${api_name}-${handler_name}`; keep the combined name within 64 characters using letters, digits, `_` and `-`.
 
+### Lambda version history and pruning
+
+By default, deployments update `$LATEST` without publishing numbered versions. To
+retain deployment history, set these inputs on the module:
+
+```hcl
+publish_function_versions = true
+retain_function_versions  = 5
+```
+
+Publishing applies to every module-managed function, including HTTP, SQS and
+Lambda authorizer handlers. It does not change invocation targets to aliases or
+provide automatic rollback. Omit `retain_function_versions` to publish without
+pruning; retention must otherwise be a positive integer and requires publishing.
+
+Expose the manifest from your root configuration:
+
+```hcl
+output "lambda_version_retention" {
+  value = module.api.lambda_version_retention
+}
+```
+
+Use Python 3 and AWS CLI v2 with the same AWS credentials as the deployment. Obtain
+`scripts/prune-lambda-versions.py` from the same Terrable release as your module.
+Preview the current policy after a successful apply:
+
+```bash
+set -euo pipefail
+terraform apply
+terraform output -json lambda_version_retention | python3 scripts/prune-lambda-versions.py
+```
+
+For automatic cleanup in your deployment pipeline, use:
+
+```bash
+set -euo pipefail
+terraform apply -auto-approve
+terraform output -json lambda_version_retention | python3 scripts/prune-lambda-versions.py --execute
+```
+
+This is an explicit post-apply command; `terraform apply` alone does not prune.
+Keep apply and cleanup in the same serialized deployment job, and read fresh
+outputs after apply. Do not run cleanup from an old manifest or concurrently with
+deployments, version publishing or alias changes.
+
+The command queries AWS for all versions and aliases of the exact function ARNs
+in the manifest. It retains the newest X numbered versions, the version recorded
+by Terraform, and primary and weighted alias targets. `$LATEST` is never deleted.
+Protected versions can exceed the configured count. Other consumers using a
+numbered ARN directly are not detected; protect those versions with an alias.
+Deleted versions cannot be used for rollback.
+
+The deployment identity needs `lambda:ListVersionsByFunction`, `lambda:ListAliases`
+and, for execution, `lambda:DeleteFunction` on the relevant functions/versions.
+The command uses each ARN's Region and AWS CLI's normal credential configuration;
+it does not add cleanup permissions to function execution roles. API errors fail
+the command visibly. If cleanup partially completes, the deployment remains
+applied; rerun using fresh outputs after resolving the error.
+
+Contributors can run `make test-pruning` with Python 3 and Docker to verify discovery,
+alias protection and non-mutating preview against a disposable Floci instance
+using independent AWS CLI reads. This runs in CI and is included in `make test-all`.
+Floci 1.7.0 removes the whole function on qualified `DeleteFunction` requests, so
+this acceptance test deliberately does not execute deletions. Qualified deletion
+requests and failure propagation have unit coverage; real-AWS deletion acceptance
+has not yet been verified.
+
 ### Environment variables
 
 Set `global_environment_variables` for values shared by every handler and `environment_variables` inside one handler for local values. Terrable merges the maps independently for each Lambda; a handler value wins when the same key exists globally:
@@ -581,10 +649,14 @@ Inputs:
 | `global_inline_policies` | `map(string)` | No | JSON IAM policy documents added to every handler role. |
 | `build_directory` | `string` | No | Artifact directory; defaults to `.terrable/build`. |
 | `log_retention_days` | `number` | No | CloudWatch Logs retention for every handler log group; defaults to `14`. |
+| `publish_function_versions` | `bool` | No | Publish numbered Lambda versions on changes; defaults to `false`. |
+| `retain_function_versions` | `number` | No | Keep newest X versions during post-apply cleanup, plus protected versions; defaults to `null` (disabled). |
 | `tags` | `map(string)` | No | Tags added to every taggable deployment resource. `terrable:deployment` is reserved and added automatically. |
 | `deployment_grouping_enabled` | `bool` | No | Add Terrable's deployment tag and create the AWS Resource Group; defaults to `true`. Disable only for unsupported emulators. |
 
 Outputs:
+
+- `lambda_version_retention`: exact function ARNs, deployed versions and retention counts for the post-apply cleanup command; empty when disabled.
 
 | Name | Description |
 | --- | --- |

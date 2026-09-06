@@ -2,6 +2,9 @@
 
 ## 06/09/2026
 
+- Add opt-in Lambda version publishing and a deployment-scoped keep-last-X retention policy. The post-apply cleanup command previews by default and preserves deployed versions and all alias targets.
+- Cover pruning safeguards and Terraform configuration contracts; document deployment ordering, credentials and rollback limits.
+
 - Support SQS-triggered handlers without HTTP routes, using managed standard queues or caller-owned standard/FIFO queue ARNs.
 - Add queue-scoped consumption permissions, timeout-aware visibility defaults, batching, partial batch responses, concurrency controls, and optional dead-letter redrive configuration. Reserve the `sqs` inline policy name alongside `logs`.
 - Configure named SQS inputs inside each handler, default to caller-owned queues (`managed = false`), and expose structured queue, DLQ and mapping identifiers by handler/input name.

@@ -377,3 +377,23 @@ variable "log_retention_days" {
   default     = 14
   nullable    = false
 }
+
+variable "publish_function_versions" {
+  description = "Publish numbered Lambda versions when functions change; invocation continues to use the unqualified function."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "retain_function_versions" {
+  description = "Newest numbered versions to retain in the post-apply pruning command, plus deployed and alias-protected versions. Null disables pruning."
+  type        = number
+  default     = null
+
+  validation {
+    condition = var.retain_function_versions == null ? true : (
+      var.retain_function_versions >= 1 && floor(var.retain_function_versions) == var.retain_function_versions && var.publish_function_versions
+    )
+    error_message = "retain_function_versions must be a positive whole number and requires publish_function_versions = true."
+  }
+}

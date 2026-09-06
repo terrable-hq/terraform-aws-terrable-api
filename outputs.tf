@@ -76,3 +76,14 @@ output "authorizers" {
     }
   }
 }
+
+output "lambda_version_retention" {
+  description = "Deployment-scoped input for scripts/prune-lambda-versions.py after a successful apply; empty when retention is disabled."
+  value = var.retain_function_versions == null ? [] : [
+    for function in aws_lambda_function.handlers : {
+      function_arn     = function.arn
+      deployed_version = function.version
+      retain           = var.retain_function_versions
+    }
+  ]
+}

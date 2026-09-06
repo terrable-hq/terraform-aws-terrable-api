@@ -92,6 +92,7 @@ resource "aws_lambda_function" "handlers" {
   runtime          = var.runtime
   handler          = "index.handler"
   memory_size      = 128
+  publish          = var.publish_function_versions
   timeout          = coalesce(each.value.timeout, var.timeout)
   tags             = local.deployment_tags
 
