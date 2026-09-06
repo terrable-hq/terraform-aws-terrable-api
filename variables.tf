@@ -187,11 +187,11 @@ variable "global_inline_policies" {
     condition = (
       alltrue([
         for name in keys(var.global_inline_policies) :
-        can(regex("^[0-9A-Za-z_+=,.@-]{1,128}$", name)) && lower(name) != "logs"
+        can(regex("^[0-9A-Za-z_+=,.@-]{1,128}$", name)) && !contains(["logs", "sqs"], lower(name))
       ]) &&
       length(distinct([for name in keys(var.global_inline_policies) : lower(name)])) == length(var.global_inline_policies)
     )
-    error_message = "Global inline policy names must be case-insensitively unique, use 1-128 IAM-compatible characters, and cannot use Terrable's reserved logs name."
+    error_message = "Global inline policy names must be case-insensitively unique, use 1-128 IAM-compatible characters, and cannot use Terrable's reserved logs or sqs names."
   }
 }
 
@@ -204,12 +204,65 @@ variable "global_environment_variables" {
 }
 
 variable "handlers" {
-  description = "JavaScript/TypeScript handlers exporting handler, with shorthand or expanded root routes, handler authorization defaults, optional timeout overrides, and optional environment variables. Sources are relative to the root Terraform configuration."
+  description = "JavaScript/TypeScript handlers exporting handler, with optional named SQS inputs and shorthand or expanded root routes, handler authorization defaults, optional timeout overrides, and optional environment variables. Sources are relative to the root Terraform configuration."
   # HTTP values are deliberately heterogeneous. Keep omission distinct from null;
   # converting to optional object attributes would erase public overrides.
   type     = any
   default  = {}
   nullable = false
+
+  validation {
+    condition = try(alltrue([for handler in values(var.handlers) :
+      can(keys(try(handler.sqs, {}))) && alltrue([for name, input in try(handler.sqs, {}) :
+        can(regex("^[A-Za-z0-9_-]{1,80}$", name)) &&
+        (!contains(keys(input), "dead_letter_queue_arn") || try(input.dead_letter_queue_arn != null, false)) &&
+        (!contains(keys(input), "max_receive_count") || try(input.max_receive_count != null, false)) &&
+        length(setsubtract(keys(input), ["managed", "queue_arn", "name", "visibility_timeout_seconds", "dead_letter_queue_arn", "max_receive_count", "batch_size", "maximum_batching_window_in_seconds", "report_batch_item_failures", "maximum_concurrency", "enabled"])) == 0 &&
+        alltrue([for field in ["managed", "report_batch_item_failures", "enabled"] : try(input[field], null) == null ? true : input[field] == tobool(input[field])]) &&
+        alltrue([for field in ["queue_arn", "name", "dead_letter_queue_arn"] : try(input[field], null) == null ? true : input[field] == tostring(input[field]) && trimspace(input[field]) != ""]) &&
+        alltrue([for field in ["visibility_timeout_seconds", "max_receive_count", "batch_size", "maximum_batching_window_in_seconds", "maximum_concurrency"] : try(input[field], null) == null ? true : input[field] == tonumber(input[field])])
+      ])
+    ]), false)
+    error_message = "Handler sqs must be a map of named input objects with documented fields and correctly typed settings. Input names use 1-80 letters, digits, underscores or hyphens. Omit unused dead_letter_queue_arn and max_receive_count fields instead of setting null."
+  }
+  validation {
+    condition = try(alltrue(flatten([for handler_name, handler in var.handlers : [for input_name, input in try(handler.sqs, {}) :
+      coalesce(try(input.managed, null), false) ? try(input.queue_arn, null) == null : (
+        try(input.queue_arn, null) != null && try(input.name, null) == null && try(input.visibility_timeout_seconds, null) == null &&
+        try(input.dead_letter_queue_arn, null) == null && try(input.max_receive_count, null) == null
+      )
+    ]])), false)
+    error_message = "SQS inputs default to managed = false and require queue_arn. Set managed = true to create a queue without queue_arn. Queue name, visibility and redrive settings are only valid for managed queues."
+  }
+  validation {
+    condition = try(alltrue(flatten([for handler_name, handler in var.handlers : [for input_name, input in try(handler.sqs, {}) :
+      try(input.queue_arn, null) == null ? true : can(regex("^arn:[^:]+:sqs:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+(\\.fifo)?$", try(input.queue_arn, null)))
+    ]])), false)
+    error_message = "SQS queue_arn must be an SQS queue ARN."
+  }
+  validation {
+    condition = try(alltrue(flatten([for handler_name, handler in var.handlers : [for input_name, input in try(handler.sqs, {}) :
+      coalesce(try(input.batch_size, null), 10) >= 1 && coalesce(try(input.batch_size, null), 10) <= 10000 && floor(coalesce(try(input.batch_size, null), 10)) == coalesce(try(input.batch_size, null), 10) &&
+      coalesce(try(input.maximum_batching_window_in_seconds, null), 0) >= 0 && coalesce(try(input.maximum_batching_window_in_seconds, null), 0) <= 300 && floor(coalesce(try(input.maximum_batching_window_in_seconds, null), 0)) == coalesce(try(input.maximum_batching_window_in_seconds, null), 0) &&
+      (coalesce(try(input.batch_size, null), 10) <= 10 || coalesce(try(input.maximum_batching_window_in_seconds, null), 0) >= 1) &&
+      (try(endswith(try(input.queue_arn, null), ".fifo"), false) ? coalesce(try(input.batch_size, null), 10) <= 10 && coalesce(try(input.maximum_batching_window_in_seconds, null), 0) == 0 : true) &&
+      (try(input.maximum_concurrency, null) == null ? true : try(input.maximum_concurrency, null) >= 2 && try(input.maximum_concurrency, null) <= 1000 && floor(try(input.maximum_concurrency, null)) == try(input.maximum_concurrency, null))
+    ]])), false)
+    error_message = "SQS batch_size must be an integer from 1-10000 and batching window from 0-300; batches above 10 require a window of at least 1. FIFO requires batches at most 10 and no window. maximum_concurrency must be an integer from 2-1000."
+  }
+  validation {
+    condition = try(alltrue(flatten([for handler_name, handler in var.handlers : [for input_name, input in try(handler.sqs, {}) : !coalesce(try(input.managed, null), false) ? true : (
+      can(regex("^[A-Za-z0-9_-]{1,80}$", coalesce(try(input.name, null), "${var.api_name}-${handler_name}-${input_name}"))) &&
+      (try(input.max_receive_count, null) != null && try(input.dead_letter_queue_arn, null) == null ? length(coalesce(try(input.name, null), "${var.api_name}-${handler_name}-${input_name}")) <= 76 : true) &&
+      (try(input.visibility_timeout_seconds, null) == null ? true : (
+        try(input.visibility_timeout_seconds, null) >= coalesce(try(handler.timeout, null), var.timeout) &&
+        try(input.visibility_timeout_seconds, null) <= 43200 && floor(try(input.visibility_timeout_seconds, null)) == try(input.visibility_timeout_seconds, null)
+      )) &&
+      (try(input.dead_letter_queue_arn, null) == null ? true : can(regex("^arn:[^:]+:sqs:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+$", try(input.dead_letter_queue_arn, null)))) &&
+      (try(input.max_receive_count, null) == null ? true : try(input.max_receive_count, null) >= 1 && try(input.max_receive_count, null) <= 1000 && floor(try(input.max_receive_count, null)) == try(input.max_receive_count, null))
+    )]])), false)
+    error_message = "Managed SQS queues require a standard queue name (1-80 characters, at most 76 with an automatic DLQ), integer visibility at least the Lambda timeout and at most 43200, a standard SQS dead-letter ARN if supplied, and integer max_receive_count from 1-1000."
+  }
 
   validation {
     condition = try(alltrue([for name in keys(var.handlers) :
@@ -222,9 +275,9 @@ variable "handlers" {
   validation {
     condition = can(keys(var.handlers)) && alltrue([
       for name in try(keys(var.handlers), []) : try(
-        length(setsubtract(keys(var.handlers[name]), ["source", "http", "timeout", "policies", "inline_policies", "environment_variables", "authorizer", "scopes"])) == 0 &&
+        length(setsubtract(keys(var.handlers[name]), ["source", "http", "sqs", "timeout", "policies", "inline_policies", "environment_variables", "authorizer", "scopes"])) == 0 &&
         var.handlers[name].source != null && var.handlers[name].source == tostring(var.handlers[name].source) && trimspace(var.handlers[name].source) != "" &&
-        can(keys(var.handlers[name].http)) &&
+        can(keys(try(var.handlers[name].http, {}))) &&
         (try(var.handlers[name].timeout, null) == null ? true : can(tonumber(var.handlers[name].timeout))) &&
         (try(var.handlers[name].authorizer, null) == null ? true : var.handlers[name].authorizer == tostring(var.handlers[name].authorizer)) &&
         (try(var.handlers[name].scopes, null) == null ? true : can(tolist(var.handlers[name].scopes)) && alltrue([for scope in var.handlers[name].scopes : scope != null && scope == tostring(scope) && trimspace(scope) != ""])) &&
@@ -232,7 +285,7 @@ variable "handlers" {
           try(var.handlers[name][field], null) == null ? true :
           alltrue([for value in values(var.handlers[name][field]) : value != null && can(tostring(value))])
         ]) &&
-        alltrue([for route in values(var.handlers[name].http) : try(
+        alltrue([for route in values(try(var.handlers[name].http, {})) : try(
           can(tostring(route)) ? route != null && route == tostring(route) : (
             length(setsubtract(keys(route), ["path", "authorizer", "scopes"])) == 0 &&
             route.path != null && route.path == tostring(route.path) &&
@@ -242,17 +295,17 @@ variable "handlers" {
         )]), false
       )
     ])
-    error_message = "Handlers require a source string and an HTTP object; only documented handler/route fields and correctly typed settings are accepted."
+    error_message = "Handlers require a source string and an optional HTTP object; only documented handler/route fields and correctly typed settings are accepted."
   }
   validation {
-    condition     = try(length(flatten([for h in values(var.handlers) : [for m in keys(h.http) : upper(m)]])) == length(distinct(flatten([for h in values(var.handlers) : [for m in keys(h.http) : upper(m)]]))), false)
+    condition     = try(length(flatten([for h in values(var.handlers) : [for m in keys(try(h.http, {})) : upper(m)]])) == length(distinct(flatten([for h in values(var.handlers) : [for m in keys(try(h.http, {})) : upper(m)]]))), false)
     error_message = "Each normalized HTTP method/path must be declared exactly once."
   }
   validation {
     condition = try(alltrue([for h in values(var.handlers) :
       (try(h.authorizer, null) == null ? true : contains(keys(var.authorizers), h.authorizer)) &&
       (try(length(h.scopes), 0) == 0 ? true : try(var.authorizers[h.authorizer].cognito, null) != null) &&
-      alltrue([for r in values(h.http) :
+      alltrue([for r in values(try(h.http, {})) :
         (try(r.authorizer, null) == null ? true : contains(keys(var.authorizers), r.authorizer)) &&
         (try(length(r.scopes), 0) == 0 ? true : try(var.authorizers[try(r.authorizer, h.authorizer)].cognito, null) != null)
       ])
@@ -264,11 +317,11 @@ variable "handlers" {
     error_message = "Handler timeouts must be whole seconds between 1 and 900."
   }
   validation {
-    condition     = try(alltrue(flatten([for h in values(var.handlers) : [for m in keys(h.http) : contains(["ANY", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"], upper(m))]])), false)
+    condition     = try(alltrue(flatten([for h in values(var.handlers) : [for m in keys(try(h.http, {})) : contains(["ANY", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"], upper(m))]])), false)
     error_message = "Handler HTTP methods must be one of ANY, DELETE, GET, HEAD, OPTIONS, PATCH, POST, or PUT."
   }
   validation {
-    condition     = try(alltrue(flatten([for h in values(var.handlers) : [for r in values(h.http) : try(r.path, r) == "/"]])), false)
+    condition     = try(alltrue(flatten([for h in values(var.handlers) : [for r in values(try(h.http, {})) : try(r.path, r) == "/"]])), false)
     error_message = "API Gateway V1 and V2 currently support only the root path (/)."
   }
   validation {
@@ -277,10 +330,10 @@ variable "handlers" {
   }
   validation {
     condition = try(alltrue([for h in values(var.handlers) :
-      alltrue([for name in keys(coalesce(try(h.inline_policies, null), {})) : can(regex("^[0-9A-Za-z_+=,.@-]{1,128}$", name)) && lower(name) != "logs"]) &&
+      alltrue([for name in keys(coalesce(try(h.inline_policies, null), {})) : can(regex("^[0-9A-Za-z_+=,.@-]{1,128}$", name)) && !contains(["logs", "sqs"], lower(name))]) &&
       length(distinct([for name in keys(coalesce(try(h.inline_policies, null), {})) : lower(name)])) == length(coalesce(try(h.inline_policies, null), {}))
     ]), false)
-    error_message = "Handler inline policy names must be case-insensitively unique, use 1-128 IAM-compatible characters, and cannot use Terrable's reserved logs name."
+    error_message = "Handler inline policy names must be case-insensitively unique, use 1-128 IAM-compatible characters, and cannot use Terrable's reserved logs or sqs names."
   }
   validation {
     condition     = try(alltrue([for h in values(var.handlers) : length(setintersection(toset(keys(var.global_policies)), toset(keys(coalesce(try(h.policies, null), {}))))) == 0]), false)

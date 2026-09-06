@@ -9,6 +9,21 @@ locals {
       environment_variables = try(coalesce(tomap(var.handlers[name].environment_variables), {}), {})
       authorizer            = try(tostring(var.handlers[name].authorizer), null)
       scopes                = try(coalesce(tolist(var.handlers[name].scopes), []), [])
+      sqs = {
+        for input_name in try(keys(var.handlers[name].sqs), []) : input_name => {
+          managed                            = try(coalesce(tobool(var.handlers[name].sqs[input_name].managed), false), false)
+          queue_arn                          = try(tostring(var.handlers[name].sqs[input_name].queue_arn), null)
+          name                               = try(tostring(var.handlers[name].sqs[input_name].name), null)
+          visibility_timeout_seconds         = try(tonumber(var.handlers[name].sqs[input_name].visibility_timeout_seconds), null)
+          dead_letter_queue_arn              = try(tostring(var.handlers[name].sqs[input_name].dead_letter_queue_arn), null)
+          max_receive_count                  = try(tonumber(var.handlers[name].sqs[input_name].max_receive_count), null)
+          batch_size                         = try(coalesce(tonumber(var.handlers[name].sqs[input_name].batch_size), 10), 10)
+          maximum_batching_window_in_seconds = try(coalesce(tonumber(var.handlers[name].sqs[input_name].maximum_batching_window_in_seconds), 0), 0)
+          report_batch_item_failures         = try(coalesce(tobool(var.handlers[name].sqs[input_name].report_batch_item_failures), false), false)
+          maximum_concurrency                = try(tonumber(var.handlers[name].sqs[input_name].maximum_concurrency), null)
+          enabled                            = try(coalesce(tobool(var.handlers[name].sqs[input_name].enabled), true), true)
+        }
+      }
       http = {
         for method in try(keys(var.handlers[name].http), []) : method =>
         try(tostring(var.handlers[name].http[method].path), tostring(var.handlers[name].http[method]), "/")

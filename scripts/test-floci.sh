@@ -5,7 +5,7 @@ set -euo pipefail
 terrable_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ $# -gt 1 ]]; then
-  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge|rest-api-cors|handler-timeouts|iam-policies|authorizers-v1|authorizers-v2]" >&2
+  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge|rest-api-cors|handler-timeouts|sqs|iam-policies|authorizers-v1|authorizers-v2]" >&2
   exit 2
 fi
 terrable_scenario="${1:-all}"
@@ -17,6 +17,7 @@ case "$terrable_scenario" in
     bash "$0" rest-api-regional
     bash "$0" rest-api-edge
     bash "$0" rest-api-cors
+    bash "$0" sqs
     bash "$0" handler-timeouts
     bash "$0" iam-policies
     bash "$0" authorizers-v1
@@ -26,6 +27,7 @@ case "$terrable_scenario" in
   rest-api-regional) terrable_fixture=api_gateway; terrable_configure=configure_regional_api ;;
   rest-api-edge) terrable_fixture=api_gateway; terrable_configure=configure_edge_api ;;
   rest-api-cors) terrable_fixture=api_gateway; terrable_configure=configure_rest_cors ;;
+  sqs) terrable_fixture=sqs; terrable_configure=configure_sqs ;;
   handler-timeouts) terrable_fixture=handler_timeouts; terrable_configure=configure_timeouts ;;
   iam-policies) terrable_fixture=iam_policies; terrable_configure=configure_iam ;;
   authorizers-v1) terrable_fixture=authorizers; terrable_configure=configure_rest_authorizers ;;
