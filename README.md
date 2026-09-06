@@ -42,6 +42,117 @@ module "example_api" {
 
 This is the target API, not the current released feature set. Module Registry publication and nested HTTP routes are still on the roadmap.
 
+## SQS handlers
+
+Handlers may omit `http`. Put a named `sqs` input map inside the handler, alongside
+any HTTP routes. One handler can consume multiple queues. The module still creates
+its selected API Gateway API.
+
+```hcl
+handlers = {
+  Worker = {
+    source  = "./src/Worker.ts"
+    timeout = 30
+    sqs = {
+      orders = {
+        managed                   = true
+        max_receive_count         = 5
+        report_batch_item_failures = true
+      }
+      refunds = {
+        # managed defaults to false: queue_arn is required.
+        queue_arn  = aws_sqs_queue.refunds.arn
+        batch_size = 5
+      }
+    }
+  }
+}
+```
+
+`managed` defaults to `false`. Existing inputs require `queue_arn`; they cannot
+set queue creation or redrive options. Set `managed = true` to create a standard
+queue without `queue_arn`. Input names such as `orders` are local to their handler;
+generated queue names are `<api_name>-<handler>-<input>`.
+
+Managed inputs accept `name`, `visibility_timeout_seconds`, `max_receive_count`
+and `dead_letter_queue_arn` alongside mapping settings. Queues use SQS-managed
+encryption and deployment tags. Default visibility is six times the effective
+handler timeout plus the batching window.
+
+Setting `max_receive_count` creates a dead-letter queue named `<queue_name>-dlq`
+with 14-day retention, unless `dead_letter_queue_arn` selects a caller-owned
+standard DLQ. Supplying only a DLQ ARN uses a receive limit of 5. Omitting both
+settings leaves redrive unconfigured. Omit unused `max_receive_count` and
+`dead_letter_queue_arn` fields rather than setting them to null.
+`max_receive_count` counts SQS receives, not exact function retries. The automatic DLQ suffix limits the source queue name
+to 76 characters; otherwise the limit is 80.
+
+Existing queues remain caller-owned: configure their visibility, encryption,
+redrive policy and any cross-account queue policy outside this module. Managed
+queue creation supports standard queues; existing standard and FIFO queues can
+be referenced by ARN.
+
+Each trigger accepts `enabled` (default true), `batch_size` (default 10),
+`maximum_batching_window_in_seconds` (default 0), `maximum_concurrency` (optional,
+2–1000), and `report_batch_item_failures` (default false). Standard batches above
+10 require a window of at least one second; FIFO queues allow at most 10 records
+and no batching window. Disabling a mapping preserves its queue and permissions.
+
+Enable partial batch failures only when the handler returns the failed message IDs:
+
+```typescript
+export const handler = async (event) => {
+  const batchItemFailures = [];
+  for (const record of event.Records) {
+    try {
+      await processMessage(JSON.parse(record.body));
+    } catch {
+      batchItemFailures.push({ itemIdentifier: record.messageId });
+    }
+  }
+  return { batchItemFailures };
+};
+```
+
+Delivery is at least once, so processing must be idempotent. An uncaught exception
+fails the whole batch. FIFO handlers must stop after the first failure and return
+failed and unprocessed IDs to preserve ordering. Queue redrive policies govern
+poison-message handling. Follow [AWS's SQS configuration guidance](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-configure.html)
+for visibility and [partial batch response guidance](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-errorhandling.html)
+for retry semantics.
+
+Terrable grants each consuming handler only `sqs:ReceiveMessage`,
+`sqs:DeleteMessage`, and `sqs:GetQueueAttributes` on its source queues. The inline
+policy names `logs` and `sqs` are reserved (case-insensitively). Queues must be in
+the Lambda Region. For customer-managed KMS encryption, add narrowly scoped
+`kms:Decrypt` permission using handler policies and configure the key policy.
+Cross-account queues also need a caller-managed resource policy.
+
+The `sqs` output follows the same handler/input names. Each entry exposes `managed`,
+`queue_arn`, `queue_name`, `queue_url`, `event_source_mapping_id`,
+`event_source_mapping_arn`, and `dead_letter_queue` (`managed`, `arn`, `name`, `url`).
+Queue URLs are available for module-managed queues; caller-owned queue URLs are
+null, avoiding extra lookups and cross-account read permissions. `dead_letter_queue`
+is null when this module does not configure redrive, including existing inputs.
+
+```hcl
+output "orders_queue_url" {
+  value = module.api.sqs.Worker.orders.queue_url
+}
+
+# Use the queue ARN in a producer's IAM policy.
+# Resource = module.api.sqs.Worker.orders.queue_arn
+# Alarm queue dimension = module.api.sqs.Worker.orders.queue_name
+```
+
+Run `./scripts/test-floci.sh sqs`
+for independent AWS CLI queue/DLQ/mapping/IAM checks using the public outputs, delivery from both queue modes
+to the Lambda log, a no-drift plan, and teardown. This does not establish real-AWS
+FIFO ordering, partial failure retries, DLQ redrive, KMS or cross-account behavior.
+Floci does not populate the event-source mapping ARN; the fixture verifies its UUID
+and binding instead. AWS consumers receive the provider-reported mapping ARN.
+The fixture requires host Python 3 for JSON assertions.
+
 ## What works today
 
 By default, the module creates one API Gateway V2 HTTP API. Without handlers it remains empty:
@@ -478,7 +589,7 @@ module "api" {
 
 `global_policies` and each handler's `policies` are maps of managed policy ARNs. Terrable deduplicates an ARN supplied through both scopes for the same role and treats these maps as the complete managed-policy attachment set for its module-owned role; out-of-band managed policy attachments are removed on the next apply. Map keys must not collide between the global and local scope of one handler.
 
-`global_inline_policies` and each handler's `inline_policies` are maps of IAM policy JSON strings. The map key becomes the inline policy name, so `data.aws_iam_policy_document.example.json` can be passed directly. Names must meet IAM's 1-128 character requirements, must be unique without relying on letter case, must not collide between scopes, and cannot be `logs`, which Terrable reserves for its logging permission. Invalid JSON is rejected during input validation.
+`global_inline_policies` and each handler's `inline_policies` are maps of IAM policy JSON strings. The map key becomes the inline policy name, so `data.aws_iam_policy_document.example.json` can be passed directly. Names must meet IAM's 1-128 character requirements, must be unique without relying on letter case, must not collide between scopes, and cannot be `logs` or `sqs`, which Terrable reserves for its logging and queue-consumption permissions. Invalid JSON is rejected during input validation.
 
 Omitting all four maps preserves the existing least-privilege role with only its per-handler logging permission. Supplying a custom execution role is not supported.
 
@@ -502,7 +613,7 @@ Inputs:
 | `api_gateway_v1` | `object({ endpoint_type?, vpc_endpoint_ids?, resource_policy? })` | No | Selects a V1 REST API. Defaults to `REGIONAL`; also supports `EDGE` and `PRIVATE`. Private APIs require endpoint IDs and a JSON resource policy. |
 | `cors` | `object({ allow_origins, allow_methods?, allow_headers?, expose_headers?, allow_credentials?, max_age? })` | No | Cross-origin policy. V2 uses native API CORS; V1 creates a root preflight response and requires proxy handlers to return actual-response headers. |
 | `authorizers` | object | No | Named Cognito or Lambda definitions, referenced by handler defaults and inline method overrides. |
-| `handlers` | object | No | Handler sources, optional mixed shorthand/object root routes, authorization defaults, optional per-handler timeout overrides, and optional handler-specific environment variables. Bundled and deployed for V1 or V2. |
+| `handlers` | object | No | Handler sources, optional named `sqs` inputs and optional mixed shorthand/object root routes, authorization defaults, optional per-handler timeout overrides, and optional handler-specific environment variables. Bundled and deployed for V1 or V2. |
 | `schedules` | `map(object({ handler, expression, enabled?, input? }))` | No | Independent EventBridge rate/cron rules referencing handlers; enabled by default, with optional JSON input. |
 | `runtime` | `string` | No | AWS Lambda runtime identifier for every handler; defaults to `nodejs24.x`. |
 | `timeout` | `number` | No | Lambda timeout in whole seconds used when a handler has no override; accepts `1`-`900` and defaults to `3`. |
@@ -522,11 +633,44 @@ Outputs:
 | `api_endpoint` | V1 `default` stage URL, or the V2 API endpoint. `null` for V1 without routes; V2 retains its endpoint but is not callable without routes. |
 | `execution_arn` | API Gateway execution ARN. |
 | `schedule_rule_names` | EventBridge rule names keyed by schedule key. |
+| `sqs` | Queue, optional DLQ, and mapping identifiers keyed by handler and SQS input name. |
+| `handlers` | Function name/ARN/invoke ARN, role name/ARN, and log group name/ARN keyed by handler name. |
+| `authorizers` | API authorizer ID and optional Lambda function/role/log identifiers keyed by authorizer name. |
 | `custom_domain` | Domain name, DNS target and hosted zone ID, and mapped HTTPS URL; `null` when omitted. |
 | `acm_certificate_arn` | Validated managed ACM certificate ARN or caller-supplied existing ARN; `null` when omitted. |
 | `acm_certificate_domain_name` | Managed certificate domain name; `null` for existing certificates and when omitted. |
 | `resource_group_name` | Name of the deployment's AWS Resource Group. |
 | `resource_group_arn` | ARN of the deployment's AWS Resource Group. |
+
+Resource outputs expose stable identifiers for composition, rather than complete
+provider resource objects (which can include sensitive settings and implementation
+details). For example:
+
+```hcl
+resource "aws_cloudwatch_metric_alarm" "worker_errors" {
+  alarm_name          = "worker-errors"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 1
+  metric_name         = "Errors"
+  namespace           = "AWS/Lambda"
+  period              = 60
+  statistic           = "Sum"
+  threshold           = 0
+  dimensions = {
+    FunctionName = module.api.handlers.Worker.function_name
+  }
+}
+```
+
+Each `handlers` entry contains `function_name`, `function_arn`, `invoke_arn`,
+`role_name`, `role_arn`, `log_group_name`, and `log_group_arn`.
+`authorizers.<name>.id` identifies either API version's authorizer;
+`authorizers.<name>.function` has the same seven Lambda fields or is null for Cognito.
+Omitted features return empty maps. Managed policies/attachments, API integrations,
+permissions and deployment bookkeeping remain module-owned; use the published
+identifiers to add alarms, producer permissions or other caller-owned resources.
+Manage execution-role policies through the module's policy inputs so its attachment
+reconciler retains a single owner of that configuration.
 
 Selecting V1 replaces the V2 API rather than upgrading it in place; review the plan before switching an existing deployment. Existing empty V2 APIs keep their identity and outputs. V2 handler declarations that were previously ignored now create Lambda resources and routes; review that plan when upgrading.
 
@@ -535,6 +679,7 @@ Selecting V1 replaces the V2 API rather than upgrading it in place; review the p
 ### Requirements
 
 - GNU Make.
+- Python 3 for the SQS integration fixture.
 - Docker or Podman with a running container engine.
 
 Terraform, Floci, the AWS CLI and Bruno run in pinned upstream container images; provider versions are recorded in the dependency lock files. A host Terraform, AWS CLI, Bruno, Node.js, Rolldown, Java or Maven installation is not required.
@@ -557,13 +702,13 @@ make test-locks
 make test-all
 ```
 
-Run one integration scenario with `./scripts/test-floci.sh <scenario>`, where `<scenario>` is `http-api`, `rest-api-regional`, `rest-api-edge`, `rest-api-cors`, `handler-timeouts`, `schedules`, `iam-policies`, `authorizers-v1`, or `authorizers-v2`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+Run one integration scenario with `./scripts/test-floci.sh <scenario>`, where `<scenario>` is `http-api`, `rest-api-regional`, `rest-api-edge`, `rest-api-cors`, `handler-timeouts`, `schedules`, `sqs`, `iam-policies`, `authorizers-v1`, or `authorizers-v2`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
 
 ### Continuous integration
 
-The `Test` workflow runs Terraform tests, provider-lock verification and a nine-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, V1 CORS, handler timeouts, schedules, IAM policies, and V1/V2 authorizers. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno checks, and destroy the deployment. The ordinary API scenarios also update an imported source file and verify the changed responses. The CORS scenario invokes the managed V1 preflight and verifies actual proxy-response headers; the V2 scenario independently inspects the complete native CORS policy. Floci 1.7.0 persists V2 CORS but does not implement its native preflight response, and its V1 data plane routes the mock preflight but omits configured integration-response headers, so exact header mappings remain covered by Terraform contract tests. Floci also cannot delete preflight response resources directly, so the disposable CORS fixture forgets those children immediately before destroy and relies on parent REST API deletion to remove them. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
+The `Test` workflow runs Terraform tests, provider-lock verification and a ten-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, V1 CORS, handler timeouts, schedules, SQS, IAM policies, and V1/V2 authorizers. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno checks, and destroy the deployment. The ordinary API scenarios also update an imported source file and verify the changed responses. The CORS scenario invokes the managed V1 preflight and verifies actual proxy-response headers; the V2 scenario independently inspects the complete native CORS policy. Floci 1.7.0 persists V2 CORS but does not implement its native preflight response, and its V1 data plane routes the mock preflight but omits configured integration-response headers, so exact header mappings remain covered by Terraform contract tests. Floci also cannot delete preflight response resources directly, so the disposable CORS fixture forgets those children immediately before destroy and relies on parent REST API deletion to remove them. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
 
-`make test-floci` runs all nine scenarios sequentially locally. Provider caching is optional:
+`make test-floci` runs all ten scenarios sequentially locally. Provider caching is optional:
 
 ```shell
 TERRABLE_PROVIDER_CACHE_DIR="$PWD/.terrable/provider-cache" make test-floci
@@ -598,7 +743,7 @@ make test-locks
 
 For local use, open this checkout's `Terrable Testing` directory in Bruno. The requests are the same files CI runs; there is no generated collection or separate assertion script. `Test.base_url` is deliberately blank because each disposable deployment gets its own endpoint.
 
-- Run `make test-floci` for all nine deployed scenarios, or `./scripts/test-floci.sh http-api` for one. The runner supplies the endpoint, selects the appropriate folders, saves JUnit reports, and tears down the deployment.
+- Run `make test-floci` for all ten deployed scenarios, or `./scripts/test-floci.sh http-api` for one. The runner supplies the endpoint, selects the appropriate folders, saves JUnit reports, and tears down the deployment.
 - For a deployment you already have running, select the `Test` environment in Bruno and set `base_url` and `expected_prefix` to match that fixture. Run the matching folder; the folders target different fixture deployments and are not one collection-wide sequence.
 - `./scripts/bruno.sh <api-endpoint> [expected-prefix]` runs `API Requests` against an existing fixture endpoint. `TERRABLE_BRUNO_FOLDER` selects another folder.
 - `make test` runs only the fast unit checks; `make test-all` also verifies provider locks and runs every Floci scenario.
