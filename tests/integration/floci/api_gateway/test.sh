@@ -35,12 +35,12 @@ prepare_cors_sources() {
 }
 
 test_api_source_update() {
-  run_bruno "API Gateway V1" bundled
+  run_bruno "API Requests" bundled
   record_phase initial_http
   cp "$terrable_root/tests/integration/floci/api_gateway/updated-message.ts" "$terrable_state_dir/src/message.ts"
   run_terraform apply -auto-approve -input=false -no-color
   record_phase source_update
-  run_bruno "API Gateway V1" updated
+  run_bruno "API Requests" updated
   record_phase updated_http
 }
 
@@ -53,8 +53,8 @@ test_rest_api() {
 test_rest_cors() {
   assert_rest_api terrable-floci-v1-test REGIONAL
   record_phase control_plane
-  run_bruno "API Gateway V1" bundled
-  run_bruno "CORS V1" bundled
+  run_bruno "API Requests" bundled
+  run_bruno "CORS V1" bundled cors
   record_phase initial_http
 }
 

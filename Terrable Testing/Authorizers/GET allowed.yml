@@ -16,6 +16,9 @@ runtime:
     - expression: res.status
       operator: eq
       value: "200"
+    - expression: res.body.reached
+      operator: eq
+      value: handler
 
 settings:
   timeout: 180000

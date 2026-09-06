@@ -1,10 +1,10 @@
 info:
-  name: PUT root
+  name: POST empty body
   type: http
-  seq: 3
+  seq: 4
 
 http:
-  method: PUT
+  method: POST
   url: "{{base_url}}"
   auth: inherit
   headers:
@@ -12,7 +12,7 @@ http:
       value: text/plain
   body:
     type: text
-    data: payload
+    data: ""
 
 runtime:
   assertions:
@@ -21,7 +21,10 @@ runtime:
       value: "200"
     - expression: res.body
       operator: eq
-      value: "{{expected_prefix}}:PUT:payload"
+      value: "{{expected_prefix}}:POST:"
+    - expression: res.headers['content-type']
+      operator: contains
+      value: text/plain
 
 settings:
   timeout: 180000

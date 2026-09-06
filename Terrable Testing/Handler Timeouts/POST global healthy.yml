@@ -1,0 +1,22 @@
+info:
+  name: POST global completes below timeout
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{base_url}}?fast=true"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body
+      operator: eq
+      value: handler completed
+
+settings:
+  timeout: 30000
+  followRedirects: false

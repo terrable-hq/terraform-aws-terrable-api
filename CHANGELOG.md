@@ -1,5 +1,12 @@
 # Changelog
 
+## 06/09/2026
+
+- Require authorized GET, POST and DELETE requests to return the expected handler marker on both API versions, rather than accepting any successful response.
+- Rename the shared V1/V2 Bruno folder to `API Requests`, remove the empty placeholder, and cover empty, JSON and Unicode payloads with exact response and content-type assertions.
+- Retain CORS reports separately from the shared API request results.
+- Pair Bruno timeout failures with successful short calls to the same handlers so broken handler startup cannot masquerade as timeout coverage.
+
 ## 05/09/2026
 
 - Keep Floci scenario setup, assertions and emulator workarounds beside their Terraform fixtures; select each scenario once in the shared lifecycle runner.

@@ -1,18 +1,12 @@
 info:
-  name: POST root
+  name: GET root
   type: http
-  seq: 2
+  seq: 1
 
 http:
-  method: POST
+  method: GET
   url: "{{base_url}}"
   auth: inherit
-  headers:
-    - name: Content-Type
-      value: text/plain
-  body:
-    type: text
-    data: payload
 
 runtime:
   assertions:
@@ -21,7 +15,10 @@ runtime:
       value: "200"
     - expression: res.body
       operator: eq
-      value: "{{expected_prefix}}:POST:payload"
+      value: "{{expected_prefix}}:GET:"
+    - expression: res.headers['content-type']
+      operator: contains
+      value: text/plain
 
 settings:
   timeout: 180000
