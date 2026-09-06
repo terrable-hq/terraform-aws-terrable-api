@@ -42,3 +42,37 @@ output "resource_group_arn" {
   description = "ARN of the AWS Resource Group containing the deployment's supported resources."
   value       = one(aws_resourcegroups_group.this[*].arn)
 }
+
+locals {
+  function_resources = {
+    for key, function in aws_lambda_function.handlers : key => {
+      function_name  = function.function_name
+      function_arn   = function.arn
+      invoke_arn     = function.invoke_arn
+      role_name      = aws_iam_role.handlers[key].name
+      role_arn       = aws_iam_role.handlers[key].arn
+      log_group_name = aws_cloudwatch_log_group.handlers[key].name
+      log_group_arn  = aws_cloudwatch_log_group.handlers[key].arn
+    }
+  }
+}
+
+output "handlers" {
+  description = "Lambda function, execution role and log group identifiers keyed by handler name."
+  value       = { for name in keys(local.handlers) : name => local.function_resources[name] }
+}
+
+output "authorizers" {
+  description = "API authorizer IDs keyed by authorizer name, with function/role/log identifiers for Lambda authorizers and a null function for Cognito authorizers."
+  value = {
+    for name, authorizer in merge(
+      aws_api_gateway_authorizer.cognito,
+      aws_api_gateway_authorizer.lambda,
+      aws_apigatewayv2_authorizer.cognito,
+      aws_apigatewayv2_authorizer.lambda
+      ) : name => {
+      id       = authorizer.id
+      function = contains(keys(local.lambda_authorizers), name) ? local.function_resources[local.lambda_authorizers[name].function_key] : null
+    }
+  }
+}

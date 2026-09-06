@@ -33,14 +33,15 @@ module "subject" {
     Worker = {
       source                = "/state/src/Worker.ts"
       environment_variables = { FIXTURE = "sqs" }
+      sqs = {
+        orders  = { managed = true, max_receive_count = 5, report_batch_item_failures = true }
+        refunds = { queue_arn = aws_sqs_queue.existing.arn, batch_size = 1 }
+      }
     }
   }
-  sqs_triggers = {
-    Managed  = { handler = "Worker", queue = {}, report_batch_item_failures = true }
-    Existing = { handler = "Worker", queue_arn = aws_sqs_queue.existing.arn, batch_size = 1 }
-  }
+
 }
 output "api_id" { value = module.subject.api_id }
-output "queue_urls" { value = [module.subject.sqs_queue_urls["Managed"], aws_sqs_queue.existing.url] }
-output "queue_arns" { value = module.subject.sqs_queue_arns }
-output "mapping_ids" { value = module.subject.sqs_event_source_mapping_ids }
+output "sqs" { value = module.subject.sqs.Worker }
+output "worker" { value = module.subject.handlers.Worker }
+output "existing_queue_url" { value = aws_sqs_queue.existing.url }
