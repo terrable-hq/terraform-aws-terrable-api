@@ -24,7 +24,7 @@ else
 fi
 
 terrable_image="$(tr -d '[:space:]' < "$terrable_root/.bruno-image")"
-terrable_folder="${TERRABLE_BRUNO_FOLDER:-API Gateway V1}"
+terrable_folder="${TERRABLE_BRUNO_FOLDER:-API Requests}"
 terrable_report_dir="${TERRABLE_BRUNO_REPORT_DIR:-$terrable_root/.terrable/test-results/bruno}"
 mkdir -p "$terrable_report_dir"
 terrable_report_dir="$(cd "$terrable_report_dir" && pwd -P)"
