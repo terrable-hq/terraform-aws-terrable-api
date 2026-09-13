@@ -1,5 +1,10 @@
 # Changelog
 
+## 13/09/2026
+
+- Create managed FIFO SQS inputs with optional content-based deduplication, generated FIFO names and matching automatic dead-letter queues.
+- Validate FIFO names, batch limits and dead-letter queue types; cover deployed FIFO attributes and message delivery in the Floci fixture.
+
 ## 06/09/2026
 
 - Add independent rate/cron schedules with optional JSON payloads, enablement, deployment-tagged EventBridge rules and rule-scoped Lambda invoke permissions. Handlers can omit HTTP routes and keep their lifecycle when schedules are removed.

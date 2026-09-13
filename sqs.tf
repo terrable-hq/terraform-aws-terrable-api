@@ -6,7 +6,7 @@ locals {
         manage_dead_letter_queue = input.managed && contains(keys(var.handlers[handler_name].sqs[input_name]), "max_receive_count") && !contains(keys(var.handlers[handler_name].sqs[input_name]), "dead_letter_queue_arn")
         handler                  = handler_name
         input_name               = input_name
-        queue_name               = coalesce(input.name, "${var.api_name}-${handler_name}-${input_name}")
+        queue_name               = coalesce(input.name, "${var.api_name}-${handler_name}-${input_name}${input.fifo_queue ? ".fifo" : ""}")
       })
     }
   ]...)
@@ -32,7 +32,9 @@ locals {
 resource "aws_sqs_queue" "triggers" {
   for_each = { for name, trigger in local.sqs_triggers : name => trigger if trigger.managed }
 
-  name = each.value.queue_name
+  name                        = each.value.queue_name
+  fifo_queue                  = each.value.fifo_queue
+  content_based_deduplication = each.value.fifo_queue ? each.value.content_based_deduplication : null
   visibility_timeout_seconds = coalesce(
     each.value.visibility_timeout_seconds,
     6 * coalesce(try(local.handlers[each.value.handler].timeout, null), var.timeout) + each.value.maximum_batching_window_in_seconds
@@ -87,10 +89,12 @@ resource "aws_sqs_queue" "dead_letters" {
     if trigger.manage_dead_letter_queue
   }
 
-  name                      = "${each.value.queue_name}-dlq"
-  message_retention_seconds = 1209600
-  sqs_managed_sse_enabled   = true
-  tags                      = local.deployment_tags
+  name                        = each.value.fifo_queue ? "${trimsuffix(each.value.queue_name, ".fifo")}-dlq.fifo" : "${each.value.queue_name}-dlq"
+  fifo_queue                  = each.value.fifo_queue
+  content_based_deduplication = each.value.fifo_queue ? each.value.content_based_deduplication : null
+  message_retention_seconds   = 1209600
+  sqs_managed_sse_enabled     = true
+  tags                        = local.deployment_tags
 }
 
 output "sqs" {

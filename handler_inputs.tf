@@ -12,6 +12,8 @@ locals {
       sqs = {
         for input_name in try(keys(var.handlers[name].sqs), []) : input_name => {
           managed                            = try(coalesce(tobool(var.handlers[name].sqs[input_name].managed), false), false)
+          fifo_queue                         = try(coalesce(tobool(var.handlers[name].sqs[input_name].fifo_queue), false), false)
+          content_based_deduplication        = try(coalesce(tobool(var.handlers[name].sqs[input_name].content_based_deduplication), false), false)
           queue_arn                          = try(tostring(var.handlers[name].sqs[input_name].queue_arn), null)
           name                               = try(tostring(var.handlers[name].sqs[input_name].name), null)
           visibility_timeout_seconds         = try(tonumber(var.handlers[name].sqs[input_name].visibility_timeout_seconds), null)

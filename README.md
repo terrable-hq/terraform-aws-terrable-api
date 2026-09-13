@@ -70,27 +70,53 @@ handlers = {
 ```
 
 `managed` defaults to `false`. Existing inputs require `queue_arn`; they cannot
-set queue creation or redrive options. Set `managed = true` to create a standard
-queue without `queue_arn`. Input names such as `orders` are local to their handler;
-generated queue names are `<api_name>-<handler>-<input>`.
+set queue creation or redrive options. Set `managed = true` to create a
+queue without `queue_arn`; it is standard unless `fifo_queue = true`. Input names
+such as `orders` are local to their handler; generated standard queue names are
+`<api_name>-<handler>-<input>`.
 
-Managed inputs accept `name`, `visibility_timeout_seconds`, `max_receive_count`
-and `dead_letter_queue_arn` alongside mapping settings. Queues use SQS-managed
-encryption and deployment tags. Default visibility is six times the effective
-handler timeout plus the batching window.
+Managed inputs accept `name`, `fifo_queue`, `content_based_deduplication`,
+`visibility_timeout_seconds`, `max_receive_count` and `dead_letter_queue_arn`
+alongside mapping settings. Queues use SQS-managed encryption and deployment
+tags. Default visibility is six times the effective handler timeout plus the
+batching window.
 
-Setting `max_receive_count` creates a dead-letter queue named `<queue_name>-dlq`
-with 14-day retention, unless `dead_letter_queue_arn` selects a caller-owned
-standard DLQ. Supplying only a DLQ ARN uses a receive limit of 5. Omitting both
-settings leaves redrive unconfigured. Omit unused `max_receive_count` and
-`dead_letter_queue_arn` fields rather than setting them to null.
+Setting `max_receive_count` creates a dead-letter queue (named `<queue_name>-dlq`
+for standard queues) with 14-day retention, unless `dead_letter_queue_arn` selects a caller-owned
+DLQ of the same type (standard or FIFO). Supplying only a DLQ ARN uses a receive
+limit of 5. Omitting both settings leaves redrive unconfigured. Omit unused
+`max_receive_count` and `dead_letter_queue_arn` fields rather than setting them to null.
 `max_receive_count` counts SQS receives, not exact function retries. The automatic DLQ suffix limits the source queue name
 to 76 characters; otherwise the limit is 80.
 
 Existing queues remain caller-owned: configure their visibility, encryption,
-redrive policy and any cross-account queue policy outside this module. Managed
-queue creation supports standard queues; existing standard and FIFO queues can
-be referenced by ARN.
+redrive policy and any cross-account queue policy outside this module. Existing
+standard and FIFO queues can be referenced by ARN.
+
+For a managed FIFO queue, configure the input as follows:
+
+```hcl
+orders = {
+  managed                    = true
+  fifo_queue                 = true
+  content_based_deduplication = true # Optional; defaults to false.
+  max_receive_count          = 5
+}
+```
+
+Generated FIFO names are `<api_name>-<handler>-<input>.fifo`; an explicit `name`
+must include `.fifo`. Automatic FIFO DLQs use `<source_name_without_.fifo>-dlq.fifo`.
+The 80-character limit (76 for a source with an automatic DLQ) includes `.fifo`.
+The automatic DLQ uses the same deduplication setting as its source. Changing
+`fifo_queue` replaces the queue; migrate queued messages before changing an
+existing standard input.
+
+FIFO producers must supply `MessageGroupId` and, unless content-based
+deduplication is enabled, `MessageDeduplicationId`. Content-based deduplication
+uses the message body, excluding attributes; enable it only when equal bodies
+should be treated as duplicates. See [AWS FIFO configuration](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_CreateQueue.html).
+`fifo_queue` defaults to false; content-based deduplication can only be enabled
+for managed FIFO inputs. Caller-owned FIFO inputs infer their type from the ARN.
 
 Each trigger accepts `enabled` (default true), `batch_size` (default 10),
 `maximum_batching_window_in_seconds` (default 0), `maximum_concurrency` (optional,
@@ -146,9 +172,11 @@ output "orders_queue_url" {
 ```
 
 Run `./scripts/test-floci.sh sqs`
-for independent AWS CLI queue/DLQ/mapping/IAM checks using the public outputs, delivery from both queue modes
-to the Lambda log, a no-drift plan, and teardown. This does not establish real-AWS
-FIFO ordering, partial failure retries, DLQ redrive, KMS or cross-account behavior.
+for independent AWS CLI queue/DLQ/mapping/IAM checks using the public outputs,
+including FIFO and deduplication attributes, delivery from managed standard/FIFO
+and caller-owned queues to the Lambda log, a no-drift plan, and teardown. This
+does not establish real-AWS FIFO ordering/deduplication semantics, partial
+failure retries, DLQ redrive, KMS or cross-account behavior.
 Floci does not populate the event-source mapping ARN; the fixture verifies its UUID
 and binding instead. AWS consumers receive the provider-reported mapping ARN.
 The fixture requires host Python 3 for JSON assertions.
