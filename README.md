@@ -76,7 +76,8 @@ such as `orders` are local to their handler; generated standard queue names are
 `<api_name>-<handler>-<input>`.
 
 Managed inputs accept `name`, `fifo_queue`, `content_based_deduplication`,
-`visibility_timeout_seconds`, `max_receive_count` and `dead_letter_queue_arn`
+`deduplication_scope`, `fifo_throughput_limit`, `visibility_timeout_seconds`,
+`max_receive_count` and `dead_letter_queue_arn`
 alongside mapping settings. Queues use SQS-managed encryption and deployment
 tags. Default visibility is six times the effective handler timeout plus the
 batching window.
@@ -97,10 +98,10 @@ For a managed FIFO queue, configure the input as follows:
 
 ```hcl
 orders = {
-  managed                    = true
-  fifo_queue                 = true
+  managed                     = true
+  fifo_queue                  = true
   content_based_deduplication = true # Optional; defaults to false.
-  max_receive_count          = 5
+  max_receive_count           = 5
 }
 ```
 
@@ -117,6 +118,27 @@ uses the message body, excluding attributes; enable it only when equal bodies
 should be treated as duplicates. See [AWS FIFO configuration](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_CreateQueue.html).
 `fifo_queue` defaults to false; content-based deduplication can only be enabled
 for managed FIFO inputs. Caller-owned FIFO inputs infer their type from the ARN.
+
+Managed FIFO inputs also accept `deduplication_scope` (`queue` or `messageGroup`,
+default `queue`) and `fifo_throughput_limit` (`perQueue` or `perMessageGroupId`,
+default `perQueue`). To enable high throughput, add both settings to the input:
+
+```hcl
+deduplication_scope   = "messageGroup"
+fifo_throughput_limit = "perMessageGroupId"
+```
+
+`perMessageGroupId` requires `deduplication_scope = "messageGroup"`. Using
+`messageGroup` with `perQueue` is also valid. Omitted or null settings retain the
+`queue`/`perQueue` defaults; removing explicit settings restores those defaults.
+Both options apply only to managed FIFO inputs, and automatic FIFO DLQs inherit
+them. Configure caller-owned queues and DLQs separately.
+
+Group-scoped deduplication allows the same deduplication ID (or content hash)
+in different message groups. Producers still supply `MessageGroupId` per message;
+there is no queue-level group ID. Use multiple business groups to enable parallel
+processing while retaining ordering within each group. These options do not
+increase Lambda's configured concurrency limit. See [AWS FIFO throughput settings](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_CreateQueue.html).
 
 Each trigger accepts `enabled` (default true), `batch_size` (default 10),
 `maximum_batching_window_in_seconds` (default 0), `maximum_concurrency` (optional,

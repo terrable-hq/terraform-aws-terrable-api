@@ -217,9 +217,9 @@ variable "handlers" {
         can(regex("^[A-Za-z0-9_-]{1,80}$", name)) &&
         (!contains(keys(input), "dead_letter_queue_arn") || try(input.dead_letter_queue_arn != null, false)) &&
         (!contains(keys(input), "max_receive_count") || try(input.max_receive_count != null, false)) &&
-        length(setsubtract(keys(input), ["managed", "fifo_queue", "content_based_deduplication", "queue_arn", "name", "visibility_timeout_seconds", "dead_letter_queue_arn", "max_receive_count", "batch_size", "maximum_batching_window_in_seconds", "report_batch_item_failures", "maximum_concurrency", "enabled"])) == 0 &&
+        length(setsubtract(keys(input), ["managed", "fifo_queue", "content_based_deduplication", "deduplication_scope", "fifo_throughput_limit", "queue_arn", "name", "visibility_timeout_seconds", "dead_letter_queue_arn", "max_receive_count", "batch_size", "maximum_batching_window_in_seconds", "report_batch_item_failures", "maximum_concurrency", "enabled"])) == 0 &&
         alltrue([for field in ["managed", "fifo_queue", "content_based_deduplication", "report_batch_item_failures", "enabled"] : try(input[field], null) == null ? true : input[field] == tobool(input[field])]) &&
-        alltrue([for field in ["queue_arn", "name", "dead_letter_queue_arn"] : try(input[field], null) == null ? true : input[field] == tostring(input[field]) && trimspace(input[field]) != ""]) &&
+        alltrue([for field in ["queue_arn", "name", "dead_letter_queue_arn", "deduplication_scope", "fifo_throughput_limit"] : try(input[field], null) == null ? true : input[field] == tostring(input[field]) && trimspace(input[field]) != ""]) &&
         alltrue([for field in ["visibility_timeout_seconds", "max_receive_count", "batch_size", "maximum_batching_window_in_seconds", "maximum_concurrency"] : try(input[field], null) == null ? true : input[field] == tonumber(input[field])])
       ])
     ]), false)
@@ -230,10 +230,21 @@ variable "handlers" {
       coalesce(try(input.managed, null), false) ? try(input.queue_arn, null) == null : (
         try(input.queue_arn, null) != null && try(input.name, null) == null && try(input.visibility_timeout_seconds, null) == null &&
         try(input.dead_letter_queue_arn, null) == null && try(input.max_receive_count, null) == null &&
-        try(input.fifo_queue, null) == null && try(input.content_based_deduplication, null) == null
+        try(input.fifo_queue, null) == null && try(input.content_based_deduplication, null) == null &&
+        try(input.deduplication_scope, null) == null && try(input.fifo_throughput_limit, null) == null
       )
     ]])), false)
     error_message = "SQS inputs default to managed = false and require queue_arn. Set managed = true to create a queue without queue_arn. Queue name, FIFO, deduplication, visibility and redrive settings are only valid for managed queues."
+  }
+  validation {
+    condition = try(alltrue(flatten([for handler in values(var.handlers) : [for input in values(try(handler.sqs, {})) :
+      coalesce(try(input.fifo_queue, null), false) ? (
+        contains(["queue", "messageGroup"], coalesce(try(input.deduplication_scope, null), "queue")) &&
+        contains(["perQueue", "perMessageGroupId"], coalesce(try(input.fifo_throughput_limit, null), "perQueue")) &&
+        (coalesce(try(input.fifo_throughput_limit, null), "perQueue") != "perMessageGroupId" || coalesce(try(input.deduplication_scope, null), "queue") == "messageGroup")
+      ) : try(input.deduplication_scope, null) == null && try(input.fifo_throughput_limit, null) == null
+    ]])), false)
+    error_message = "SQS deduplication_scope (queue or messageGroup) and fifo_throughput_limit (perQueue or perMessageGroupId) are only valid for managed FIFO queues. perMessageGroupId requires deduplication_scope = messageGroup."
   }
   validation {
     condition = try(alltrue(flatten([for handler_name, handler in var.handlers : [for input_name, input in try(handler.sqs, {}) :

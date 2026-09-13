@@ -14,6 +14,8 @@ locals {
           managed                            = try(coalesce(tobool(var.handlers[name].sqs[input_name].managed), false), false)
           fifo_queue                         = try(coalesce(tobool(var.handlers[name].sqs[input_name].fifo_queue), false), false)
           content_based_deduplication        = try(coalesce(tobool(var.handlers[name].sqs[input_name].content_based_deduplication), false), false)
+          deduplication_scope                = try(coalesce(tostring(var.handlers[name].sqs[input_name].deduplication_scope), "queue"), "queue")
+          fifo_throughput_limit              = try(coalesce(tostring(var.handlers[name].sqs[input_name].fifo_throughput_limit), "perQueue"), "perQueue")
           queue_arn                          = try(tostring(var.handlers[name].sqs[input_name].queue_arn), null)
           name                               = try(tostring(var.handlers[name].sqs[input_name].name), null)
           visibility_timeout_seconds         = try(tonumber(var.handlers[name].sqs[input_name].visibility_timeout_seconds), null)

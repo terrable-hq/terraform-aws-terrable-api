@@ -35,6 +35,8 @@ resource "aws_sqs_queue" "triggers" {
   name                        = each.value.queue_name
   fifo_queue                  = each.value.fifo_queue
   content_based_deduplication = each.value.fifo_queue ? each.value.content_based_deduplication : null
+  deduplication_scope         = each.value.fifo_queue ? each.value.deduplication_scope : null
+  fifo_throughput_limit       = each.value.fifo_queue ? each.value.fifo_throughput_limit : null
   visibility_timeout_seconds = coalesce(
     each.value.visibility_timeout_seconds,
     6 * coalesce(try(local.handlers[each.value.handler].timeout, null), var.timeout) + each.value.maximum_batching_window_in_seconds
@@ -92,6 +94,8 @@ resource "aws_sqs_queue" "dead_letters" {
   name                        = each.value.fifo_queue ? "${trimsuffix(each.value.queue_name, ".fifo")}-dlq.fifo" : "${each.value.queue_name}-dlq"
   fifo_queue                  = each.value.fifo_queue
   content_based_deduplication = each.value.fifo_queue ? each.value.content_based_deduplication : null
+  deduplication_scope         = each.value.fifo_queue ? each.value.deduplication_scope : null
+  fifo_throughput_limit       = each.value.fifo_queue ? each.value.fifo_throughput_limit : null
   message_retention_seconds   = 1209600
   sqs_managed_sse_enabled     = true
   tags                        = local.deployment_tags
