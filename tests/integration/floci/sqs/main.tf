@@ -35,6 +35,7 @@ module "subject" {
       environment_variables = { FIXTURE = "sqs" }
       sqs = {
         orders  = { managed = true, max_receive_count = 5, report_batch_item_failures = true }
+        ordered = { managed = true, fifo_queue = true, content_based_deduplication = true, deduplication_scope = "messageGroup", fifo_throughput_limit = "perMessageGroupId", max_receive_count = 5, batch_size = 1 }
         refunds = { queue_arn = aws_sqs_queue.existing.arn, batch_size = 1 }
       }
     }

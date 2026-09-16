@@ -29,25 +29,34 @@ test_sqs() {
   [[ "$observed" == "$(worker_output role_arn)" ]] || return 1
   observed="$(sqs_aws iam get-role --role-name "$role_name" --query Role.Arn --output text)"
   [[ "$observed" == "$(worker_output role_arn)" ]] || return 1
-  for key in orders refunds; do
+  for key in orders refunds ordered; do
     mapping_id="$(sqs_output "$key" event_source_mapping_id)"
     queue_arn="$(sqs_output "$key" queue_arn)"
     observed="$(sqs_aws lambda get-event-source-mapping --uuid "$mapping_id" --output json)"
     python3 -c 'import json,sys; m=json.load(sys.stdin); assert m["EventSourceArn"]==sys.argv[1]; assert m["FunctionArn"]==sys.argv[2]; assert m["BatchSize"]==int(sys.argv[3])' "$queue_arn" "$function_arn" "$([[ "$key" == orders ]] && echo 10 || echo 1)" <<< "$observed"
   done
   observed="$(sqs_aws iam get-role-policy --role-name "$role_name" --policy-name sqs --query PolicyDocument --output json)"
-  python3 -c 'import json,sys; s=json.load(sys.stdin)["Statement"]; assert len(s)==1; assert set(s[0]["Action"])=={"sqs:ReceiveMessage","sqs:DeleteMessage","sqs:GetQueueAttributes"}; assert set(s[0]["Resource"])==set(sys.argv[1:])' "$(sqs_output orders queue_arn)" "$(sqs_output refunds queue_arn)" <<< "$observed"
+  python3 -c 'import json,sys; s=json.load(sys.stdin)["Statement"]; assert len(s)==1; assert set(s[0]["Action"])=={"sqs:ReceiveMessage","sqs:DeleteMessage","sqs:GetQueueAttributes"}; assert set(s[0]["Resource"])==set(sys.argv[1:])' "$(sqs_output orders queue_arn)" "$(sqs_output refunds queue_arn)" "$(sqs_output ordered queue_arn)" <<< "$observed"
   queue_url="$(sqs_output orders queue_url)"
   observed="$(sqs_aws sqs get-queue-attributes --queue-url "$queue_url" --attribute-names RedrivePolicy --query Attributes.RedrivePolicy --output text)"
   python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["maxReceiveCount"]==5; assert p["deadLetterTargetArn"]==sys.argv[1]' "$(sqs_output orders dead_letter_queue arn)" <<< "$observed"
   observed="$(sqs_aws sqs get-queue-attributes --queue-url "$(sqs_output orders dead_letter_queue url)" --attribute-names QueueArn MessageRetentionPeriod --output json)"
   python3 -c 'import json,sys; a=json.load(sys.stdin)["Attributes"]; assert a["QueueArn"]==sys.argv[1]; assert a["MessageRetentionPeriod"]=="1209600"' "$(sqs_output orders dead_letter_queue arn)" <<< "$observed"
+  queue_url="$(sqs_output ordered queue_url)"
+  observed="$(sqs_aws sqs get-queue-attributes --queue-url "$queue_url" --attribute-names QueueArn FifoQueue ContentBasedDeduplication DeduplicationScope FifoThroughputLimit RedrivePolicy --output json)"
+  python3 -c 'import json,sys; a=json.load(sys.stdin)["Attributes"]; assert a["QueueArn"]==sys.argv[1]; assert a["QueueArn"].endswith("-ordered.fifo"); assert a["FifoQueue"]=="true"; assert a["DeduplicationScope"]=="messageGroup"; assert a["FifoThroughputLimit"]=="perMessageGroupId"; assert a["ContentBasedDeduplication"]=="true"; p=json.loads(a["RedrivePolicy"]); assert p["deadLetterTargetArn"]==sys.argv[2]; assert p["maxReceiveCount"]==5' "$(sqs_output ordered queue_arn)" "$(sqs_output ordered dead_letter_queue arn)" <<< "$observed"
+  observed="$(sqs_aws sqs get-queue-attributes --queue-url "$(sqs_output ordered dead_letter_queue url)" --attribute-names QueueArn FifoQueue DeduplicationScope FifoThroughputLimit MessageRetentionPeriod --output json)"
+  python3 -c 'import json,sys; a=json.load(sys.stdin)["Attributes"]; assert a["QueueArn"]==sys.argv[1]; assert a["QueueArn"].endswith("-ordered-dlq.fifo"); assert a["FifoQueue"]=="true"; assert a["DeduplicationScope"]=="messageGroup"; assert a["FifoThroughputLimit"]=="perMessageGroupId"; assert a["MessageRetentionPeriod"]=="1209600"' "$(sqs_output ordered dead_letter_queue arn)" <<< "$observed"
   record_phase control_plane
-  for key in orders refunds; do
-    if [[ "$key" == orders ]]; then queue_url="$(sqs_output orders queue_url)"; else queue_url="$(run_terraform output -raw existing_queue_url)"; fi
+  for key in orders refunds ordered; do
+    if [[ "$key" == refunds ]]; then queue_url="$(run_terraform output -raw existing_queue_url)"; else queue_url="$(sqs_output "$key" queue_url)"; fi
     observed="$(sqs_aws sqs get-queue-attributes --queue-url "$queue_url" --attribute-names VisibilityTimeout --query Attributes.VisibilityTimeout --output text)"
-    if [[ "$key" == orders ]]; then [[ "$observed" == 18 ]] || return 1; else [[ "$observed" == 30 ]] || return 1; fi
-    sqs_aws sqs send-message --queue-url "$queue_url" --message-body "probe-$key-$terrable_run_id" >/dev/null
+    if [[ "$key" == refunds ]]; then [[ "$observed" == 30 ]] || return 1; else [[ "$observed" == 18 ]] || return 1; fi
+    if [[ "$key" == ordered ]]; then
+      sqs_aws sqs send-message --queue-url "$queue_url" --message-body "probe-$key-$terrable_run_id" --message-group-id fifo-probe >/dev/null
+    else
+      sqs_aws sqs send-message --queue-url "$queue_url" --message-body "probe-$key-$terrable_run_id" >/dev/null
+    fi
     delivered=false
     for attempt in $(seq 1 30); do
       observed="$(sqs_aws logs filter-log-events --log-group-name "$log_group_name" --query 'events[].message' --output text)"
