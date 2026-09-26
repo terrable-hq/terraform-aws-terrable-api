@@ -1,0 +1,26 @@
+info:
+  name: OPTIONS collection
+  type: http
+  seq: 31
+
+http:
+  method: OPTIONS
+  url: "{{base_url}}threads"
+  auth: inherit
+  headers:
+    - name: Origin
+      value: "https://app.example"
+    - name: Access-Control-Request-Method
+      value: "GET"
+    - name: Access-Control-Request-Headers
+      value: "content-type"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  timeout: 180000
+  followRedirects: false

@@ -5,7 +5,7 @@ set -euo pipefail
 terrable_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ $# -gt 1 ]]; then
-  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge|rest-api-cors|handler-timeouts|schedules|sqs|iam-policies|authorizers-v1|authorizers-v2]" >&2
+  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge|rest-api-cors|rest-api-paths|handler-timeouts|schedules|sqs|iam-policies|authorizers-v1|authorizers-v2]" >&2
   exit 2
 fi
 terrable_scenario="${1:-all}"
@@ -17,6 +17,7 @@ case "$terrable_scenario" in
     bash "$0" rest-api-regional
     bash "$0" rest-api-edge
     bash "$0" rest-api-cors
+    bash "$0" rest-api-paths
     bash "$0" sqs
     bash "$0" handler-timeouts
     bash "$0" schedules
@@ -28,6 +29,7 @@ case "$terrable_scenario" in
   rest-api-regional) terrable_fixture=api_gateway; terrable_configure=configure_regional_api ;;
   rest-api-edge) terrable_fixture=api_gateway; terrable_configure=configure_edge_api ;;
   rest-api-cors) terrable_fixture=api_gateway; terrable_configure=configure_rest_cors ;;
+  rest-api-paths) terrable_fixture=rest_paths; terrable_configure=configure_rest_paths ;;
   sqs) terrable_fixture=sqs; terrable_configure=configure_sqs ;;
   handler-timeouts) terrable_fixture=handler_timeouts; terrable_configure=configure_timeouts ;;
   schedules) terrable_fixture=schedules; terrable_configure=configure_schedules ;;
@@ -54,6 +56,23 @@ terrable_terraform_version="$(tr -d '[:space:]' < "$terrable_root/.terraform-ver
 terrable_terraform_image="docker.io/hashicorp/terraform:${terrable_terraform_version}"
 terrable_floci_image="${TERRABLE_FLOCI_IMAGE:-docker.io/floci/floci:1.7.0@sha256:bec9b9f749322444a57fb0f00d3e007ffd49015162361aab84ccecd9b4f5f8ed}"
 terrable_aws_cli_image="public.ecr.aws/aws-cli/aws-cli:2.36.14@sha256:72180b996fad939e764434d9a69a9512ed699a061cd5db198feeb2e9533fd750"
+
+# Acquire the inspection tool before creating infrastructure. Public ECR can
+# throttle shared CI runners; AWS publishes the identical pinned image on Hub.
+# Only image acquisition falls back: AWS commands and test assertions run once.
+if ! "$terrable_engine" image inspect "$terrable_aws_cli_image" >/dev/null 2>&1; then
+  if ! "$terrable_engine" pull "$terrable_aws_cli_image"; then
+    echo "AWS CLI image unavailable from ECR; trying the official Docker Hub mirror at the same digest." >&2
+    terrable_aws_cli_image="docker.io/amazon/aws-cli:2.36.14@sha256:72180b996fad939e764434d9a69a9512ed699a061cd5db198feeb2e9533fd750"
+    if ! "$terrable_engine" image inspect "$terrable_aws_cli_image" >/dev/null 2>&1; then
+      "$terrable_engine" pull "$terrable_aws_cli_image" || {
+        terrable_pull_status=$?
+        echo "Unable to acquire the pinned AWS CLI image from either official registry; no test infrastructure was created." >&2
+        exit "$terrable_pull_status"
+      }
+    fi
+  fi
+fi
 terrable_run_id="$$"
 terrable_network="terrable-api-test-${terrable_scenario}-${terrable_run_id}"
 terrable_floci_container="terrable-floci-${terrable_scenario}-${terrable_run_id}"

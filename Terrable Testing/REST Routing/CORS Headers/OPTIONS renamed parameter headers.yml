@@ -1,0 +1,44 @@
+info:
+  name: OPTIONS renamed parameter headers
+  type: http
+  seq: 8
+
+http:
+  method: OPTIONS
+  url: "{{base_url}}rename/value-1"
+  auth: inherit
+  headers:
+    - name: Origin
+      value: https://app.example
+    - name: Access-Control-Request-Method
+      value: GET
+    - name: Access-Control-Request-Headers
+      value: content-type
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.headers['access-control-allow-origin']
+      operator: eq
+      value: "https://app.example"
+    - expression: res.headers['access-control-allow-methods']
+      operator: eq
+      value: "GET,POST,PATCH,DELETE,OPTIONS"
+    - expression: res.headers['access-control-allow-headers']
+      operator: eq
+      value: "content-type,x-request-id"
+    - expression: res.headers['access-control-expose-headers']
+      operator: eq
+      value: "x-request-id"
+    - expression: res.headers['access-control-allow-credentials']
+      operator: eq
+      value: "'true'"
+    - expression: res.headers['access-control-max-age']
+      operator: eq
+      value: "'7200'"
+
+settings:
+  timeout: 180000
+  followRedirects: false

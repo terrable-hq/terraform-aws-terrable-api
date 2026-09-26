@@ -1,0 +1,34 @@
+info:
+  name: DELETE any method
+  type: http
+  seq: 9
+
+http:
+  method: DELETE
+  url: "{{base_url}}echo/item-1"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.handler
+      operator: eq
+      value: "any"
+    - expression: res.body.routeKey
+      operator: eq
+      value: "ANY /echo/{id}"
+    - expression: res.body.method
+      operator: eq
+      value: "DELETE"
+    - expression: res.body.pathParameters.id
+      operator: eq
+      value: "item-1"
+    - expression: res.body.parameterCount
+      operator: eq
+      value: "1"
+
+settings:
+  timeout: 180000
+  followRedirects: false

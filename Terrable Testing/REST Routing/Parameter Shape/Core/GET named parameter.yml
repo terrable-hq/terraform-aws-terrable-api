@@ -1,0 +1,22 @@
+info:
+  name: GET named parameter
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: "{{base_url}}threads/thread-123"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.parameterCount
+      operator: eq
+      value: "1"
+
+settings:
+  timeout: 180000
+  followRedirects: false

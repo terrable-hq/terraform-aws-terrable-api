@@ -1,0 +1,31 @@
+info:
+  name: GET new parameter name
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: "{{base_url}}rename/value-1"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.handler
+      operator: eq
+      value: "rename"
+    - expression: res.body.resource
+      operator: eq
+      value: "/rename/{new}"
+    - expression: res.body.method
+      operator: eq
+      value: "GET"
+    - expression: res.body.pathParameters.new
+      operator: eq
+      value: "value-1"
+
+settings:
+  timeout: 180000
+  followRedirects: false

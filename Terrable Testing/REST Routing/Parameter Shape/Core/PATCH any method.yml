@@ -1,0 +1,22 @@
+info:
+  name: PATCH any method
+  type: http
+  seq: 8
+
+http:
+  method: PATCH
+  url: "{{base_url}}echo/item-1"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.parameterCount
+      operator: eq
+      value: "1"
+
+settings:
+  timeout: 180000
+  followRedirects: false

@@ -38,7 +38,8 @@ locals {
   http_route_inputs = flatten([
     for name, handler in local.handlers : [
       for method, path in handler.http : {
-        key        = "${upper(method)} ${coalesce(path, "/")}"
+        key        = "${upper(method)} ${path == null ? "/" : path}"
+        path       = path == null ? "/" : path
         method     = upper(method)
         handler    = name
         authorizer = try(tostring(var.handlers[name].http[method].authorizer), handler.authorizer)

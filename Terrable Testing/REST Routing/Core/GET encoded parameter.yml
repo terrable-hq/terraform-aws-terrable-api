@@ -1,0 +1,31 @@
+info:
+  name: GET encoded parameter
+  type: http
+  seq: 12
+
+http:
+  method: GET
+  url: "{{base_url}}threads/customer%20one"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.handler
+      operator: eq
+      value: "thread"
+    - expression: res.body.resource
+      operator: eq
+      value: "/threads/{id}"
+    - expression: res.body.method
+      operator: eq
+      value: "GET"
+    - expression: res.body.pathParameters.id
+      operator: eq
+      value: "customer one"
+
+settings:
+  timeout: 180000
+  followRedirects: false

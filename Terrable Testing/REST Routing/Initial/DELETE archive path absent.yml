@@ -1,0 +1,19 @@
+info:
+  name: DELETE archive path absent
+  type: http
+  seq: 2
+
+http:
+  method: DELETE
+  url: "{{base_url}}threads/thread-1/archive"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "{{expected_prefix}}"
+
+settings:
+  timeout: 180000
+  followRedirects: false

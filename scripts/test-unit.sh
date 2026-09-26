@@ -18,7 +18,7 @@ done
 ./scripts/terraform.sh validate
 ./scripts/terraform.sh test -test-directory=tests/unit
 
-# Verify the narrow Floci drift guard and plan the opt-in AWS consumer fixture
+# Verify the narrow Floci drift guard and plan the opt-in AWS consumer fixtures
 # without AWS credentials. Reuse the providers installed above; no second download.
 if [[ -n "${TERRABLE_CONTAINER_ENGINE:-}" ]]; then
   terrable_engine="$TERRABLE_CONTAINER_ENGINE"
@@ -31,12 +31,14 @@ terrable_readonly_volume="$terrable_root:/workspace:ro"
 if [[ -e /sys/fs/selinux/enforce ]]; then terrable_readonly_volume="$terrable_readonly_volume,Z"; fi
 "$terrable_engine" run --rm --volume "$terrable_readonly_volume" --workdir /workspace \
   docker.io/library/node:22-bookworm-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5 \
-  --test tests/unit/floci_authorizer_plan.test.mjs tests/unit/floci_runner.test.mjs
-"$terrable_engine" run --rm --volume "$terrable_readonly_volume" \
-  --env CHECKPOINT_DISABLE=1 --env TF_PLUGIN_CACHE_DIR=/workspace/.terraform/providers \
-  --workdir /workspace/tests/integration/aws/authorizers --entrypoint /bin/sh \
-  "docker.io/hashicorp/terraform:$(tr -d '[:space:]' < "$terrable_root/.terraform-version")" -ec '
-    export TF_DATA_DIR=$(mktemp -d)
-    terraform init -backend=false -lockfile=readonly
-    terraform test -test-directory=tests
-  '
+  --test tests/unit/floci_authorizer_plan.test.mjs tests/unit/floci_rest_paths_plan.test.mjs tests/unit/floci_runner.test.mjs
+for terrable_fixture in authorizers http_paths rest_paths; do
+  "$terrable_engine" run --rm --volume "$terrable_readonly_volume" \
+    --env CHECKPOINT_DISABLE=1 --env TF_PLUGIN_CACHE_DIR=/workspace/.terraform/providers \
+    --workdir "/workspace/tests/integration/aws/$terrable_fixture" --entrypoint /bin/sh \
+    "docker.io/hashicorp/terraform:$(tr -d '[:space:]' < "$terrable_root/.terraform-version")" -ec '
+      export TF_DATA_DIR=$(mktemp -d)
+      terraform init -backend=false -lockfile=readonly
+      terraform test -test-directory=tests
+    '
+done

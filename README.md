@@ -5,7 +5,7 @@
 Terrable API aims to provide the compact developer experience of a serverless application manifest while keeping infrastructure declarative, inspectable, and owned by Terraform. A module instance represents one API and, as the project grows, will connect concise handler definitions to API Gateway, Lambda, IAM, logging, and deployment artifacts.
 
 > [!IMPORTANT]
-> Terrable API is experimental and not yet ready for production use. It creates callable API Gateway V2 HTTP APIs or V1 REST APIs with bundled JavaScript/TypeScript Lambdas. Both support methods on `/` with optional Cognito or Lambda authorization; nested routes are not implemented.
+> Terrable API is experimental and not yet ready for production use. It creates callable API Gateway V2 HTTP APIs or V1 REST APIs with bundled JavaScript/TypeScript Lambdas. Both versions support root, static, nested and parameterized routes with optional Cognito or Lambda authorization. REST V1 supports paths up to 16 segments.
 
 ## Why Terrable API?
 
@@ -40,7 +40,7 @@ module "example_api" {
 }
 ```
 
-This is the target API, not the current released feature set. Module Registry publication and nested HTTP routes are still on the roadmap.
+The handler routing syntax above is supported by both API versions. The Registry source/version is illustrative; the runnable examples below use a local module source.
 
 ## SQS handlers
 
@@ -244,7 +244,73 @@ module "example_api" {
 }
 ```
 
-Both API versions accept `ANY`, `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST`, and `PUT` (case-insensitive). Only `/` is supported, with one handler per method. `ANY` permissions wildcard the method only; invocation permissions remain scoped to the selected API, stage and root path.
+Both API versions accept `ANY`, `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST`, and `PUT` (case-insensitive). HTTP V2 supports `/`, literal paths, named path parameters and terminal greedy parameters. REST V1 supports the same syntax with up to 16 path segments and the additional resource constraints below.
+
+```hcl
+handlers = {
+  ListThreads = {
+    source = "./src/ListThreads.ts"
+    http   = { GET = "/threads" }
+  }
+  Thread = {
+    source = "./src/Thread.ts"
+    http   = { GET = "/threads/{id}", DELETE = "/threads/{id}" }
+  }
+  Message = {
+    source = "./src/Message.ts"
+    http   = { GET = "/threads/{id}/messages/{message_id}" }
+  }
+  Files = {
+    source = "./src/Files.ts"
+    http   = { ANY = "/files/{proxy+}" }
+  }
+}
+```
+
+A request to `/threads/abc/messages/42` gives the handler
+`event.pathParameters = { id: "abc", message_id: "42" }`. Query strings are separate
+from the route path and appear in `event.queryStringParameters`. The existing
+expanded form, such as `GET = { path = "/threads/{id}", authorizer = "Customers" }`,
+also works. Each handler's `http` object maps method names to paths; use separate
+handler entries for multiple paths with the same method. They may reference the
+same source file, but each entry creates its own Lambda.
+
+Paths are case-sensitive and are preserved exactly. Literal segments use URL
+unreserved characters: letters, digits, `-`, `.`, `_`, and `~`. Parameter names use
+letters, digits and underscores, occupy a whole segment, and must be unique within
+a path. `{proxy+}` captures one or more remaining segments and must be last.
+Terrable rejects trailing or repeated slashes, `.`/`..` segments, malformed braces,
+whitespace, query/fragment suffixes, percent-encoded templates and literal wildcards.
+Encoded values belong in incoming requests, not route declarations. It also rejects
+duplicate method/path pairs (after uppercasing the method) and equivalent matching
+shapes such as `GET /threads/{id}` plus `GET /threads/{name}`.
+
+API Gateway selects the most specific matching route: literal routes such as
+`/threads/latest` take precedence over parameters, and explicit methods take
+precedence over `ANY` for the same path. Greedy routes match remaining child
+segments. See [AWS HTTP route selection](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-routes.html).
+
+Lambda invoke permissions retain the selected API, stage, method and literal path
+segments; `ANY` wildcards the method and path parameters become `*`. IAM wildcards
+can span `/`, so these permissions are not a substitute for route authorization.
+Existing root route addresses and permission statement IDs remain unchanged.
+
+REST V1 creates and shares an API Gateway resource for every path prefix. All
+methods and descendants under a parent must use the same parameter name: for
+example, `/threads/{id}` and `/threads/{id}/messages` can coexist, while
+`/threads/{thread_id}/messages` conflicts with the first route. A named and a
+greedy parameter cannot be siblings under the same REST parent. REST literal
+segments also exclude `~`, which HTTP V2 permits.
+
+The REST tree supports up to 16 segments; longer declarations fail during planning.
+Terraform requires explicit dependency levels for parent/child resources, so the
+module bounds that tree while retaining individually managed resources. HTTP V2
+has no module-imposed depth bound. Renaming a REST parameter updates that
+resource in place; resource, method, integration and CORS keys omit the parameter
+name to preserve their identities and avoid conflicting duplicate children or
+methods. The API, root methods and root CORS resources retain their existing
+identities. REST route edits, including parameter renames, trigger a fresh stage
+deployment.
 
 V2 routes are published automatically to the `$default` stage, so `api_endpoint` is callable without a stage suffix. V2 uses [Lambda payload format `2.0`](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html): handlers read the method from `event.requestContext.http.method` and the body from `event.body`.
 
@@ -366,7 +432,11 @@ V1 TOKEN also accepts `identity_validation_expression`.
 
 Caching is shared according to the explicit identity sources. For V2 decisions
 that vary by route, include `$context.routeKey` alongside the identity header;
-for V1 REQUEST use `context.httpMethod` (only root paths are currently supported).
+for V1 REQUEST include suitable method/path context in the identity sources, such as `context.httpMethod` and `context.resourcePath`.
+`$context.routeKey` and `context.resourcePath` distinguish route templates; neither
+separates individual IDs within `/threads/{id}`. Keep caching disabled for item-specific authorization unless
+your identity sources and returned policies safely distinguish those requests. See
+[AWS authorizer caching](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-lambda-authorizer.html#http-api-lambda-authorizer.caching).
 TOKEN policies with caching must cover all methods that reuse the token.
 The AWS provider models V2 identity sources as a set; their declaration order is
 not a stable V2 API contract. V1 preserves the supplied order in its expression.
@@ -409,7 +479,7 @@ module "api" {
 
 V2 HTTP APIs pass the complete policy to API Gateway's native CORS configuration. API Gateway answers preflight requests and adds the configured headers to integration responses. Multiple exact origins and API Gateway's `http://*` and `https://*` prefix patterns are supported.
 
-V1 REST APIs instead receive an unauthenticated root `OPTIONS` method with a mock `200` integration. A REST preflight response can return only one valid static `Access-Control-Allow-Origin`, so V1 rejects multiple origins. Because Terrable's ordinary V1 methods use Lambda proxy integrations, each handler must also return the appropriate CORS headers on its actual responses; API Gateway has no integration response in which Terrable can inject them. For example:
+V1 REST APIs instead receive an unauthenticated `OPTIONS` method with a mock `200` integration at the root and every declared non-root route path. A REST preflight response can return only one valid static `Access-Control-Allow-Origin`, so V1 rejects multiple origins. Because Terrable's ordinary V1 methods use Lambda proxy integrations, each handler must also return the appropriate CORS headers on its actual responses; API Gateway has no integration response in which Terrable can inject them. For example:
 
 ```typescript
 return {
@@ -422,7 +492,7 @@ return {
 };
 ```
 
-`allow_origins` is required. The remaining fields default to the common API methods, AWS request headers, no exposed headers, credentials disabled, and a 3600-second preflight cache. Credentials cannot be combined with the `*` origin, and `max_age` must be between 0 and 86400 seconds. A V1 handler cannot define its own root `OPTIONS` route when `cors` is set because Terrable owns that managed preflight method. Omitting `cors` creates no CORS resources and preserves the previous API and deployment behavior.
+`allow_origins` is required. The remaining fields default to the common API methods, AWS request headers, no exposed headers, credentials disabled, and a 3600-second preflight cache. Credentials cannot be combined with the `*` origin, and `max_age` must be between 0 and 86400 seconds. A V1 handler cannot define its own `OPTIONS` route when `cors` is set because Terrable owns that managed preflight method. Omitting `cors` creates no CORS resources and preserves the previous API and deployment behavior.
 
 V1 REST APIs support `REGIONAL`, `EDGE`, and `PRIVATE` endpoints. `REGIONAL` remains the default; select an edge-optimized public endpoint explicitly:
 
@@ -661,9 +731,9 @@ Inputs:
 | `custom_domain` | `object({ managed?, existing_name?, base_path? })` | No | Manage a public custom domain using `managed.domain_name`, or map `existing_name`; optional single-segment base path. |
 | `acm_certificate` | `object({ existing_arn?, managed? })` | No | Choose an existing ACM certificate ARN or manage one DNS-validated certificate with `managed.domain_name` and `managed.hosted_zone_id`. The modes are mutually exclusive. |
 | `api_gateway_v1` | `object({ endpoint_type?, vpc_endpoint_ids?, resource_policy? })` | No | Selects a V1 REST API. Defaults to `REGIONAL`; also supports `EDGE` and `PRIVATE`. Private APIs require endpoint IDs and a JSON resource policy. |
-| `cors` | `object({ allow_origins, allow_methods?, allow_headers?, expose_headers?, allow_credentials?, max_age? })` | No | Cross-origin policy. V2 uses native API CORS; V1 creates a root preflight response and requires proxy handlers to return actual-response headers. |
+| `cors` | `object({ allow_origins, allow_methods?, allow_headers?, expose_headers?, allow_credentials?, max_age? })` | No | Cross-origin policy. V2 uses native API CORS; V1 creates preflight responses at the root and each declared path, and requires proxy handlers to return actual-response headers. |
 | `authorizers` | object | No | Named Cognito or Lambda definitions, referenced by handler defaults and inline method overrides. |
-| `handlers` | object | No | Handler sources, optional named `sqs` inputs and optional mixed shorthand/object root routes, authorization defaults, optional per-handler timeout overrides, and optional handler-specific environment variables. Bundled and deployed for V1 or V2. |
+| `handlers` | object | No | Handler sources, optional named `sqs` inputs and optional mixed shorthand/object HTTP routes, authorization defaults, optional per-handler timeout overrides, and optional handler-specific environment variables. Bundled and deployed for V1 or V2. |
 | `schedules` | `map(object({ handler, expression, enabled?, input? }))` | No | Independent EventBridge rate/cron rules referencing handlers; enabled by default, with optional JSON input. |
 | `runtime` | `string` | No | AWS Lambda runtime identifier for every handler; defaults to `nodejs24.x`. |
 | `timeout` | `number` | No | Lambda timeout in whole seconds used when a handler has no override; accepts `1`-`900` and defaults to `3`. |
@@ -752,17 +822,24 @@ make test-locks
 make test-all
 ```
 
-Run one integration scenario with `./scripts/test-floci.sh <scenario>`, where `<scenario>` is `http-api`, `rest-api-regional`, `rest-api-edge`, `rest-api-cors`, `handler-timeouts`, `schedules`, `sqs`, `iam-policies`, `authorizers-v1`, or `authorizers-v2`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+Run one integration scenario with `./scripts/test-floci.sh <scenario>`, where `<scenario>` is `http-api`, `rest-api-regional`, `rest-api-edge`, `rest-api-cors`, `rest-api-paths`, `handler-timeouts`, `schedules`, `sqs`, `iam-policies`, `authorizers-v1`, or `authorizers-v2`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
 
 ### Continuous integration
 
-The `Test` workflow runs Terraform tests, provider-lock verification and a ten-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, V1 CORS, handler timeouts, schedules, SQS, IAM policies, and V1/V2 authorizers. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno checks, and destroy the deployment. The ordinary API scenarios also update an imported source file and verify the changed responses. The CORS scenario invokes the managed V1 preflight and verifies actual proxy-response headers; the V2 scenario independently inspects the complete native CORS policy. Floci 1.7.0 persists V2 CORS but does not implement its native preflight response, and its V1 data plane routes the mock preflight but omits configured integration-response headers, so exact header mappings remain covered by Terraform contract tests. Floci also cannot delete preflight response resources directly, so the disposable CORS fixture forgets those children immediately before destroy and relies on parent REST API deletion to remove them. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
+The `Test` workflow runs Terraform tests, provider-lock verification and an eleven-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, V1 CORS, V1 path routing, handler timeouts, schedules, SQS, IAM policies, and V1/V2 authorizers. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno checks, and destroy the deployment. The ordinary API scenarios also update an imported source file and verify the changed responses. The CORS scenario invokes the managed V1 preflight and verifies actual proxy-response headers; the V2 scenario independently inspects the complete native CORS policy. Floci 1.7.0 persists V2 CORS but does not implement its native preflight response, and its V1 data plane routes the mock preflight but omits configured integration-response headers, so exact header mappings remain covered by Terraform contract tests. Floci also cannot delete preflight response resources directly, so the disposable CORS fixture forgets those children immediately before destroy and relies on parent REST API deletion to remove them. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
 
-`make test-floci` runs all ten scenarios sequentially locally. Provider caching is optional:
+`make test-floci` runs all eleven scenarios sequentially locally. Provider caching is optional:
 
 ```shell
 TERRABLE_PROVIDER_CACHE_DIR="$PWD/.terrable/provider-cache" make test-floci
 ```
+
+The Floci runner prepares the pinned AWS CLI image before creating test resources.
+It reuses a cached image or pulls from public ECR, then falls back to the
+[official Docker Hub mirror](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-docker.html)
+at the identical digest if ECR is unavailable or throttled. If both registries fail,
+the run stops before deployment. AWS CLI commands and test assertions are never
+retried by this fallback.
 
 Each scenario owns its emulator, network, state, source copy, build artifacts and reports. The harness attempts destroy on failure; if teardown fails, it retains the state and emulator and reports their location for recovery. Apply and destroy use `-parallelism=1` for a known Floci REST-method race; module consumers retain Terraform's normal parallelism.
 
@@ -820,6 +897,56 @@ to deliver the payload into Lambda logs, requires a no-drift plan, removes the
 schedules while checking the function survives, then destroys the deployment.
 
 The handler-timeouts scenario deploys two V2 handlers that each wait five seconds: one has a 2-second override and one inherits the module-wide 3-second timeout. An independent AWS CLI container first requires those exact deployed Lambda settings. Bruno first calls each handler with `?fast=true` (a 100ms wait) and requires `200` with the exact completion body, then calls it without the flag and requires `502`. A handler that cannot start or return a valid proxy response therefore fails the healthy check instead of passing as a timeout. The HTTP status alone does not identify the failure cause; the paired calls and independent timeout configuration check provide the evidence together.
+
+The HTTP V2 fixture also independently inspects every route's integration target
+and each Lambda invoke policy, then uses `HTTP Routing/Core` in Bruno to exercise
+static, named, nested and greedy paths, `ANY` methods, query/path separation,
+encoded parameter values and unmatched requests. It requires a no-drift plan after
+HTTP and source-update checks. Terraform tests additionally reject malformed and
+ambiguous route declarations and verify authorization overrides on named paths.
+
+The `rest-api-paths` scenario independently inspects REST parent/child resources,
+methods, Lambda integrations, per-path CORS responses and invocation permissions.
+Stored `REST Routing` requests exercise literal, named, nested and greedy paths,
+method selection, CORS, query/path separation and unmatched requests. The fixture
+then removes one leaf and adds another; it verifies the new HTTP behavior, a new
+stage deployment, and stable IDs for shared ancestors.
+Floci omits integration timeouts, MOCK request templates/content handling, and
+CORS response mappings from read-back. The route-update apply uses `-refresh=false`
+after independent inspection because repairing those omitted response mappings
+would call Floci's unsupported response-update APIs. The final refreshed plan
+allows only those exact fixture-specific omissions; other changes fail. Its
+undeletable CORS response children are forgotten only for removed parents and
+final teardown; AWS CLI checks prove the actual parent resources were removed.
+Floci also adds a synthetic `proxy` parameter to
+literal/named routes, includes the entire request path in greedy values, and ignores
+resource-name update patches. Shared HTTP checks still require the exact named
+parameter values and correct route/handler selection. The native-only
+`REST Routing/Parameter Shape` requests retain exact parameter counts, greedy
+values and parent/descendant rename checks. Strict no-drift, parameter renames and
+native response deletion remain real-AWS acceptance checks.
+
+Floci 1.7.0's HTTP V2 router selects `ANY` before an explicit method at the same parameterized path.
+Its fixture therefore inspects both deployed bindings but omits that one runtime
+precedence probe. The unchanged assertion lives in `HTTP Routing/Method Precedence`
+and runs as part of the full collection against AWS. This emulator result does not
+establish native method precedence.
+
+Run `make test-aws-http-paths` explicitly with `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY`, `AWS_REGION` and optional `AWS_SESSION_TOKEN` to exercise the
+full routing collection on AWS. This creates billable disposable API Gateway,
+Lambda, IAM and CloudWatch resources, independently inspects routes and invocation
+policies, requires no drift, and destroys the fixture. Failed cleanup retains its
+state for recovery. Ordinary CI only plans this fixture with mocked providers;
+AWS runtime checks are opt-in.
+
+Run `make test-aws-rest-paths` with the same credentials for REST V1. It inspects
+the resource tree and every method/integration/preflight, then runs routing and
+native preflight-header assertions before and after a leaf removal/addition and a
+parent parameter rename. It requires stable IDs for retained and renamed resources,
+a new deployment after route changes, strict no-drift plans and ordinary AWS
+resource deletion. This lifecycle also creates billable disposable resources and
+retains recovery state if cleanup fails; it uses no Floci cleanup exceptions.
 
 V2 uses API Gateway payload format `2.0`; its fixture reads `event.requestContext.http.method`. V1 retains the payload 1.0 `event.httpMethod` contract. Floci exercises these same event shapes, so the HTTP tests no longer contain a payload-format fallback.
 
@@ -917,7 +1044,7 @@ The project is progressing through independently testable vertical slices:
 - [x] Disposable Floci deployment with endpoint behaviour verification.
 - [x] API Gateway V1 REST API creation with root methods.
 - [x] Callable V1 root routes backed by Lambda proxy integrations and a deployment stage.
-- [x] Equivalent V2 HTTP API root routes, shared Lambda packaging/IAM/logs, and automatic stage deployment.
+- [x] V2 HTTP API root, static, nested, named-parameter and greedy routes, shared Lambda packaging/IAM/logs, and automatic stage deployment.
 - [x] Self-contained TypeScript packaging and deterministic deployment artifacts.
 - [x] Global and per-handler managed and inline IAM application policies with Floci/Bruno acceptance coverage.
 - [x] Module-wide Lambda timeout with per-handler overrides.
@@ -927,7 +1054,8 @@ The project is progressing through independently testable vertical slices:
 - [ ] Per-handler log retention and memory configuration.
 - [x] Cognito and Lambda authorizers with handler defaults and per-method overrides.
 - [ ] IAM route authorization.
-- [ ] Nested REST resources, custom domains, and Route53 API aliases.
+- [x] Nested REST resources, named/greedy parameters and per-path CORS.
+- [ ] Route53 API aliases.
 - [ ] Real-AWS release integration tests and Terraform Registry publication.
 
 Notable changes are tracked in [CHANGELOG.md](CHANGELOG.md).

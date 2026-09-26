@@ -103,7 +103,7 @@ variable "api_gateway_v1" {
 }
 
 variable "cors" {
-  description = "Cross-origin resource sharing policy for the selected API. V2 applies it natively; V1 creates a root OPTIONS preflight response, while Lambda proxy handlers remain responsible for actual-response headers."
+  description = "Cross-origin resource sharing policy for the selected API. V2 applies it natively; V1 creates OPTIONS preflight responses at the root and every declared path, while Lambda proxy handlers remain responsible for actual-response headers."
   type = object({
     allow_origins     = list(string)
     allow_methods     = optional(list(string), ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"])
@@ -204,7 +204,7 @@ variable "global_environment_variables" {
 }
 
 variable "handlers" {
-  description = "JavaScript/TypeScript handlers exporting handler, with optional named SQS inputs and optional shorthand or expanded root routes, handler authorization defaults, optional timeout overrides, and optional environment variables. Sources are relative to the root Terraform configuration."
+  description = "JavaScript/TypeScript handlers exporting handler, with optional named SQS inputs and optional shorthand or expanded HTTP routes, handler authorization defaults, optional timeout overrides, and optional environment variables. Sources are relative to the root Terraform configuration."
   # HTTP values are deliberately heterogeneous. Keep omission distinct from null;
   # converting to optional object attributes would erase public overrides.
   type     = any
@@ -317,7 +317,9 @@ variable "handlers" {
     error_message = "Handlers require a source string and may include an HTTP object; only documented handler/route fields and correctly typed settings are accepted."
   }
   validation {
-    condition     = try(length(flatten([for h in values(var.handlers) : [for m in keys(try(h.http, {})) : upper(m)]])) == length(distinct(flatten([for h in values(var.handlers) : [for m in keys(try(h.http, {})) : upper(m)]]))), false)
+    condition = try(
+      length(flatten([for handler in values(var.handlers) : [for method, route in try(handler.http, {}) : "${upper(method)} ${try(route.path, route)}"]])) ==
+    length(distinct(flatten([for handler in values(var.handlers) : [for method, route in try(handler.http, {}) : "${upper(method)} ${try(route.path, route)}"]]))), false)
     error_message = "Each normalized HTTP method/path must be declared exactly once."
   }
   validation {
@@ -340,8 +342,38 @@ variable "handlers" {
     error_message = "Handler HTTP methods must be one of ANY, DELETE, GET, HEAD, OPTIONS, PATCH, POST, or PUT."
   }
   validation {
-    condition     = try(alltrue(flatten([for h in values(var.handlers) : [for r in values(try(h.http, {})) : try(r.path, r) == "/"]])), false)
-    error_message = "API Gateway V1 and V2 currently support only the root path (/)."
+    condition = try(var.api_gateway_v1 == null || alltrue(flatten([for handler in values(var.handlers) : [for route in values(try(handler.http, {})) :
+      length(split("/", trimprefix(try(route.path, route), "/"))) <= 16 && !strcontains(try(route.path, route), "~")
+    ]])), false)
+    error_message = "REST V1 paths support at most 16 segments and do not support literal tilde (~) characters."
+  }
+  validation {
+    condition = try(var.api_gateway_v1 == null || (
+      length(distinct(flatten([for handler in values(var.handlers) : [for route in values(try(handler.http, {})) : [
+        for index, segment in split("/", trimprefix(try(route.path, route), "/")) :
+        jsonencode([join("/", slice(split("/", trimprefix(try(route.path, route), "/")), 0, index)), segment]) if startswith(segment, "{")
+        ]]]))) == length(distinct(flatten([for handler in values(var.handlers) : [for route in values(try(handler.http, {})) : [
+        for index, segment in split("/", trimprefix(try(route.path, route), "/")) :
+        join("/", slice(split("/", trimprefix(try(route.path, route), "/")), 0, index)) if startswith(segment, "{")
+      ]]])))
+    ), false)
+    error_message = "REST V1 permits only one parameter child per parent resource: use the same parameter name across methods and descendant paths, and do not mix named and greedy parameter siblings."
+  }
+  validation {
+    condition = try(alltrue([for path in flatten([for handler in values(var.handlers) : [for route in values(try(handler.http, {})) : try(route.path, route)]]) :
+      can(regex("^(/|(/([A-Za-z0-9._~-]+|[{][A-Za-z0-9_]+[}]))*(/([A-Za-z0-9._~-]+|[{][A-Za-z0-9_]+[+]?[}])))$", path)) &&
+      alltrue([for segment in split("/", path) : !contains([".", ".."], segment)]) &&
+      length(regexall("[{]([A-Za-z0-9_]+)[+]?[}]", path)) == length(distinct(regexall("[{]([A-Za-z0-9_]+)[+]?[}]", path)))
+    ]), false)
+    error_message = "HTTP paths must be / or slash-separated URL-unreserved literal segments, whole {name} parameters, and an optional terminal {name+}. Parameter names use letters, digits and underscores and must be unique within a path. Empty, trailing, repeated, dot, query, fragment, encoded and wildcard segments are not supported."
+  }
+  validation {
+    condition = try(
+      length(flatten([for handler in values(var.handlers) : [for method in keys(try(handler.http, {})) : method]])) ==
+      length(distinct(flatten([for handler in values(var.handlers) : [for method, route in try(handler.http, {}) :
+        "${upper(method)} ${replace(try(route.path, route), "/[{][A-Za-z0-9_]+/", "{")}"
+    ]]))), false)
+    error_message = "HTTP routes with the same normalized method must have distinct matching paths; renaming a path parameter does not create a different route."
   }
   validation {
     condition     = try(alltrue(flatten([for h in values(var.handlers) : [for policy in values(coalesce(try(h.inline_policies, null), {})) : can(jsondecode(policy))]])), false)
