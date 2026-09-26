@@ -1,0 +1,22 @@
+info:
+  name: GET query does not replace parameters
+  type: http
+  seq: 11
+
+http:
+  method: GET
+  url: "{{base_url}}threads/path-thread/messages/path-message?id=query-thread&messageId=query-message"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.parameterCount
+      operator: eq
+      value: "2"
+
+settings:
+  timeout: 180000
+  followRedirects: false

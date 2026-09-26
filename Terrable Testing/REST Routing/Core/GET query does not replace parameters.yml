@@ -1,0 +1,40 @@
+info:
+  name: GET query does not replace parameters
+  type: http
+  seq: 11
+
+http:
+  method: GET
+  url: "{{base_url}}threads/path-thread/messages/path-message?id=query-thread&messageId=query-message"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.handler
+      operator: eq
+      value: "message"
+    - expression: res.body.resource
+      operator: eq
+      value: "/threads/{id}/messages/{messageId}"
+    - expression: res.body.method
+      operator: eq
+      value: "GET"
+    - expression: res.body.pathParameters.id
+      operator: eq
+      value: "path-thread"
+    - expression: res.body.pathParameters.messageId
+      operator: eq
+      value: "path-message"
+    - expression: res.body.queryStringParameters.id
+      operator: eq
+      value: "query-thread"
+    - expression: res.body.queryStringParameters.messageId
+      operator: eq
+      value: "query-message"
+
+settings:
+  timeout: 180000
+  followRedirects: false

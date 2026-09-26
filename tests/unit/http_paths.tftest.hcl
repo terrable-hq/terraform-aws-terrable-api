@@ -278,11 +278,14 @@ run "rejects_renamed_parameter_ambiguity" {
   expect_failures = [var.handlers]
 }
 
-run "keeps_rest_v1_root_restriction_explicit" {
+run "accepts_rest_v1_parameterized_paths" {
   command = plan
   variables {
     api_gateway_v1 = {}
     handlers       = { Thread = { source = "./Thread.ts", http = { GET = "/threads/{id}" } } }
   }
-  expect_failures = [var.handlers]
+  assert {
+    condition     = aws_api_gateway_method.routes["GET /threads/{}"].http_method == "GET"
+    error_message = "Both API versions must accept parameterized paths."
+  }
 }

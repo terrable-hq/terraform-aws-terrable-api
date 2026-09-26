@@ -114,7 +114,7 @@ run "rejects_unsupported_v1_methods" {
   expect_failures = [var.handlers]
 }
 
-run "rejects_non_root_v1_paths" {
+run "accepts_non_root_v1_paths" {
   command = plan
 
   variables {
@@ -128,5 +128,8 @@ run "rejects_non_root_v1_paths" {
     }
   }
 
-  expect_failures = [var.handlers]
+  assert {
+    condition     = aws_api_gateway_method.routes["GET /nested"].http_method == "GET"
+    error_message = "REST APIs must accept non-root paths."
+  }
 }

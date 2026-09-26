@@ -1,0 +1,31 @@
+info:
+  name: POST old parameter descendant
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{base_url}}rename/value-1/child"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.handler
+      operator: eq
+      value: "rename"
+    - expression: res.body.resource
+      operator: eq
+      value: "/rename/{old}/child"
+    - expression: res.body.method
+      operator: eq
+      value: "POST"
+    - expression: res.body.pathParameters.old
+      operator: eq
+      value: "value-1"
+
+settings:
+  timeout: 180000
+  followRedirects: false

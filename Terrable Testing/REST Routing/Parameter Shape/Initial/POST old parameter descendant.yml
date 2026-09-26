@@ -1,0 +1,22 @@
+info:
+  name: POST old parameter descendant
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{base_url}}rename/value-1/child"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.parameterCount
+      operator: eq
+      value: "1"
+
+settings:
+  timeout: 180000
+  followRedirects: false

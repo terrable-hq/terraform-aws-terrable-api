@@ -1,0 +1,19 @@
+info:
+  name: GET missing path
+  type: http
+  seq: 15
+
+http:
+  method: GET
+  url: "{{base_url}}missing"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "{{expected_prefix}}"
+
+settings:
+  timeout: 180000
+  followRedirects: false

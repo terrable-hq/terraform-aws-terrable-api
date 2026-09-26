@@ -2,9 +2,10 @@
 
 ## 26/09/2026
 
-- Support HTTP V2 static and nested paths, named parameters such as `/threads/{id}`, and terminal greedy routes such as `/files/{proxy+}`. REST V1 remains root-only.
-- Allow the same HTTP method at distinct paths, reject ambiguous or malformed route declarations, and scope Lambda invoke permissions to route paths while preserving existing root identities.
-- Cover routing, parameter extraction, route precedence, authorization overrides and permission boundaries with Terraform contracts and independent Floci API inspection and HTTP requests. Preserve native method-precedence checks in an opt-in AWS lifecycle because Floci chooses ANY before an explicit method at the same path.
+- Support HTTP V2 and REST V1 static and nested paths, named parameters such as `/threads/{id}`, and terminal greedy routes such as `/files/{proxy+}`. REST paths support up to 16 segments with shared parents and validation for conflicting variable children.
+- Allow the same HTTP method at distinct paths, reject ambiguous or malformed route declarations, and scope Lambda invoke permissions to route paths while preserving existing root identities. Add per-path REST preflight responses and stable method/resource identities across parameter renames.
+- Cover routing edge cases, authorization, CORS, permissions and stable parameter-rename identities with Terraform contracts. Independently verify deployed routes, REST resource trees, removal/addition and redeployment through Floci API inspection and HTTP requests; retain strict parameter-shape, rename, header and method-precedence checks in opt-in AWS lifecycles for emulator gaps.
+- Prepare the pinned AWS CLI image before integration deployments and fall back to AWS's official Docker Hub mirror with the same digest when public ECR pulls fail. Keep test assertions single-attempt so registry throttling cannot hide test failures.
 
 ## 13/09/2026
 

@@ -1,0 +1,31 @@
+info:
+  name: DELETE obsolete path
+  type: http
+  seq: 1
+
+http:
+  method: DELETE
+  url: "{{base_url}}threads/thread-1/obsolete"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.handler
+      operator: eq
+      value: "mutable"
+    - expression: res.body.resource
+      operator: eq
+      value: "/threads/{id}/obsolete"
+    - expression: res.body.method
+      operator: eq
+      value: "DELETE"
+    - expression: res.body.pathParameters.id
+      operator: eq
+      value: "thread-1"
+
+settings:
+  timeout: 180000
+  followRedirects: false

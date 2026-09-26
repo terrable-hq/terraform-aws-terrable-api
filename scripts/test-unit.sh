@@ -31,8 +31,8 @@ terrable_readonly_volume="$terrable_root:/workspace:ro"
 if [[ -e /sys/fs/selinux/enforce ]]; then terrable_readonly_volume="$terrable_readonly_volume,Z"; fi
 "$terrable_engine" run --rm --volume "$terrable_readonly_volume" --workdir /workspace \
   docker.io/library/node:22-bookworm-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5 \
-  --test tests/unit/floci_authorizer_plan.test.mjs tests/unit/floci_runner.test.mjs
-for terrable_fixture in authorizers http_paths; do
+  --test tests/unit/floci_authorizer_plan.test.mjs tests/unit/floci_rest_paths_plan.test.mjs tests/unit/floci_runner.test.mjs
+for terrable_fixture in authorizers http_paths rest_paths; do
   "$terrable_engine" run --rm --volume "$terrable_readonly_volume" \
     --env CHECKPOINT_DISABLE=1 --env TF_PLUGIN_CACHE_DIR=/workspace/.terraform/providers \
     --workdir "/workspace/tests/integration/aws/$terrable_fixture" --entrypoint /bin/sh \

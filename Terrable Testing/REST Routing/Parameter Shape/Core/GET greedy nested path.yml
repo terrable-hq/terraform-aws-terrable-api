@@ -1,0 +1,25 @@
+info:
+  name: GET greedy nested path
+  type: http
+  seq: 6
+
+http:
+  method: GET
+  url: "{{base_url}}files/images/icons/logo.png"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.pathParameters.proxy
+      operator: eq
+      value: "images/icons/logo.png"
+    - expression: res.body.parameterCount
+      operator: eq
+      value: "1"
+
+settings:
+  timeout: 180000
+  followRedirects: false

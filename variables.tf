@@ -103,7 +103,7 @@ variable "api_gateway_v1" {
 }
 
 variable "cors" {
-  description = "Cross-origin resource sharing policy for the selected API. V2 applies it natively; V1 creates a root OPTIONS preflight response, while Lambda proxy handlers remain responsible for actual-response headers."
+  description = "Cross-origin resource sharing policy for the selected API. V2 applies it natively; V1 creates OPTIONS preflight responses at the root and every declared path, while Lambda proxy handlers remain responsible for actual-response headers."
   type = object({
     allow_origins     = list(string)
     allow_methods     = optional(list(string), ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"])
@@ -342,8 +342,22 @@ variable "handlers" {
     error_message = "Handler HTTP methods must be one of ANY, DELETE, GET, HEAD, OPTIONS, PATCH, POST, or PUT."
   }
   validation {
-    condition     = try(var.api_gateway_v1 == null || alltrue(flatten([for handler in values(var.handlers) : [for route in values(try(handler.http, {})) : try(route.path, route) == "/"]])), false)
-    error_message = "API Gateway V1 currently supports only the root path (/); use HTTP V2 for non-root paths."
+    condition = try(var.api_gateway_v1 == null || alltrue(flatten([for handler in values(var.handlers) : [for route in values(try(handler.http, {})) :
+      length(split("/", trimprefix(try(route.path, route), "/"))) <= 16 && !strcontains(try(route.path, route), "~")
+    ]])), false)
+    error_message = "REST V1 paths support at most 16 segments and do not support literal tilde (~) characters."
+  }
+  validation {
+    condition = try(var.api_gateway_v1 == null || (
+      length(distinct(flatten([for handler in values(var.handlers) : [for route in values(try(handler.http, {})) : [
+        for index, segment in split("/", trimprefix(try(route.path, route), "/")) :
+        jsonencode([join("/", slice(split("/", trimprefix(try(route.path, route), "/")), 0, index)), segment]) if startswith(segment, "{")
+        ]]]))) == length(distinct(flatten([for handler in values(var.handlers) : [for route in values(try(handler.http, {})) : [
+        for index, segment in split("/", trimprefix(try(route.path, route), "/")) :
+        join("/", slice(split("/", trimprefix(try(route.path, route), "/")), 0, index)) if startswith(segment, "{")
+      ]]])))
+    ), false)
+    error_message = "REST V1 permits only one parameter child per parent resource: use the same parameter name across methods and descendant paths, and do not mix named and greedy parameter siblings."
   }
   validation {
     condition = try(alltrue([for path in flatten([for handler in values(var.handlers) : [for route in values(try(handler.http, {})) : try(route.path, route)]]) :

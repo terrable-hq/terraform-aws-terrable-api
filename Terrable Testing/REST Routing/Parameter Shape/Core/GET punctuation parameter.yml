@@ -1,0 +1,22 @@
+info:
+  name: GET punctuation parameter
+  type: http
+  seq: 13
+
+http:
+  method: GET
+  url: "{{base_url}}threads/customer.name_v2-01"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.parameterCount
+      operator: eq
+      value: "1"
+
+settings:
+  timeout: 180000
+  followRedirects: false

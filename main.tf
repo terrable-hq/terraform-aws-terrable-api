@@ -4,7 +4,12 @@ locals {
     (local.deployment_tag_key) = var.api_name
   }) : var.tags
 
-  api_gateway_v1_routes = var.api_gateway_v1 != null ? local.http_routes : {}
+  # REST parameter names can be updated in place. Keep method/integration keys
+  # stable too, so a rename cannot create and delete the same physical method.
+  api_gateway_v1_route_groups = {
+    for route in values(local.http_routes) : "${route.method} ${replace(route.path, "/[{][^}]+[}]/", "{}")}" => route... if var.api_gateway_v1 != null
+  }
+  api_gateway_v1_routes = { for key, routes in local.api_gateway_v1_route_groups : key => routes[0] }
   api_gateway_v2_routes = var.api_gateway_v1 == null ? local.http_routes : {}
 
   api_gateway_v1_deployment_routes = {
@@ -17,10 +22,13 @@ locals {
       type                    = integration.type
       uri                     = integration.uri
       }, { for field, value in {
-        authorizer               = local.http_routes[key].authorizer
-        scopes                   = local.http_routes[key].scopes
-        authorizer_configuration = try(local.cognito_authorizers[local.http_routes[key].authorizer], local.lambda_authorizers[local.http_routes[key].authorizer], null)
-    } : field => value if local.http_routes[key].authorizer != null })
+        authorizer               = local.api_gateway_v1_routes[key].authorizer
+        scopes                   = local.api_gateway_v1_routes[key].scopes
+        authorizer_configuration = try(local.cognito_authorizers[local.api_gateway_v1_routes[key].authorizer], local.lambda_authorizers[local.api_gateway_v1_routes[key].authorizer], null)
+      } : field => value if local.api_gateway_v1_routes[key].authorizer != null },
+      # A parameter rename keeps resource IDs but still needs a fresh snapshot.
+      # Omit this field for root routes to preserve existing deployment hashes.
+    local.api_gateway_v1_routes[key].path == "/" ? {} : { path = local.api_gateway_v1_routes[key].path })
   }
 
   cors = var.cors == null ? null : {
@@ -118,12 +126,13 @@ resource "aws_api_gateway_integration" "routes" {
 resource "aws_lambda_permission" "routes" {
   for_each = local.api_gateway_v1_routes
 
-  statement_id  = "ApiGateway-${each.value.method}"
+  statement_id  = each.value.path == "/" ? "ApiGateway-${each.value.method}" : "ApiGateway-${each.value.method}-${substr(sha256(each.value.path), 0, 32)}"
   action        = "lambda:InvokeFunction"
   function_name = aws_lambda_function.handlers[each.value.handler].function_name
   principal     = "apigateway.amazonaws.com"
-  # An empty path after the final slash scopes invocation to the root resource.
-  source_arn = "${aws_api_gateway_rest_api.this[0].execution_arn}/default/${each.value.method == "ANY" ? "*" : each.value.method}/"
+  # Retain literal path segments. API Gateway owns parameter matching; IAM
+  # wildcards can span slashes and do not replace route authorization.
+  source_arn = "${aws_api_gateway_rest_api.this[0].execution_arn}/default/${each.value.method == "ANY" ? "*" : each.value.method}/${trimprefix(replace(each.value.path, "/[{][^}]+[}]/", "*"), "/")}"
 }
 
 resource "aws_api_gateway_deployment" "this" {
@@ -141,7 +150,7 @@ resource "aws_api_gateway_deployment" "this" {
     }))
   }
 
-  depends_on = [aws_lambda_permission.authorizers, aws_lambda_permission.routes, aws_api_gateway_integration_response.cors_preflight]
+  depends_on = [aws_lambda_permission.authorizers, aws_lambda_permission.routes, aws_api_gateway_integration_response.cors_preflight, aws_api_gateway_integration_response.nested_cors_preflight]
 
   lifecycle {
     create_before_destroy = true
@@ -161,7 +170,7 @@ resource "aws_api_gateway_method" "routes" {
   for_each = local.api_gateway_v1_routes
 
   rest_api_id          = aws_api_gateway_rest_api.this[0].id
-  resource_id          = aws_api_gateway_rest_api.this[0].root_resource_id
+  resource_id          = local.api_gateway_v1_resource_ids[replace(each.value.path, "/[{][^}]+[}]/", "{}")]
   http_method          = each.value.method
   authorization        = each.value.authorizer == null ? "NONE" : (contains(keys(local.cognito_authorizers), each.value.authorizer) ? "COGNITO_USER_POOLS" : "CUSTOM")
   authorizer_id        = try(aws_api_gateway_authorizer.cognito[each.value.authorizer].id, aws_api_gateway_authorizer.lambda[each.value.authorizer].id, null)

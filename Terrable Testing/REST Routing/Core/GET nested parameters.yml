@@ -1,0 +1,34 @@
+info:
+  name: GET nested parameters
+  type: http
+  seq: 4
+
+http:
+  method: GET
+  url: "{{base_url}}threads/thread-123/messages/message-456"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.handler
+      operator: eq
+      value: "message"
+    - expression: res.body.resource
+      operator: eq
+      value: "/threads/{id}/messages/{messageId}"
+    - expression: res.body.method
+      operator: eq
+      value: "GET"
+    - expression: res.body.pathParameters.id
+      operator: eq
+      value: "thread-123"
+    - expression: res.body.pathParameters.messageId
+      operator: eq
+      value: "message-456"
+
+settings:
+  timeout: 180000
+  followRedirects: false
