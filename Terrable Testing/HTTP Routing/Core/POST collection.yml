@@ -1,0 +1,40 @@
+info:
+  name: POST collection
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{base_url}}threads"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: text
+    data: "{\"subject\":\"hello\"}"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.handler
+      operator: eq
+      value: "threads"
+    - expression: res.body.routeKey
+      operator: eq
+      value: "POST /threads"
+    - expression: res.body.method
+      operator: eq
+      value: "POST"
+    - expression: res.body.parameterCount
+      operator: eq
+      value: "0"
+    - expression: res.body.body
+      operator: eq
+      value: "{\"subject\":\"hello\"}"
+
+settings:
+  timeout: 180000
+  followRedirects: false

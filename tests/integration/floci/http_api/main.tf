@@ -53,11 +53,52 @@ module "subject" {
   handlers = {
     TestHandler = {
       source = "/state/src/Echo.ts"
+      # Floci retains an empty environment block after code updates. A real
+      # value keeps the source-update and strict no-drift checks meaningful.
+      environment_variables = { ROUTE_HANDLER = "root" }
       http = {
         GET  = "/"
         POST = "/"
         PUT  = "/"
       }
+    }
+    Threads = {
+      source                = "./Routing.ts"
+      environment_variables = { ROUTE_HANDLER = "threads" }
+      http = {
+        GET  = "/threads"
+        POST = "/threads"
+      }
+    }
+    Thread = {
+      source                = "./Routing.ts"
+      environment_variables = { ROUTE_HANDLER = "thread" }
+      http                  = { GET = "/threads/{id}" }
+    }
+    Message = {
+      source                = "./Routing.ts"
+      environment_variables = { ROUTE_HANDLER = "message" }
+      http                  = { GET = { path = "/threads/{id}/messages/{messageId}" } }
+    }
+    Latest = {
+      source                = "./Routing.ts"
+      environment_variables = { ROUTE_HANDLER = "latest" }
+      http                  = { GET = "/threads/latest" }
+    }
+    Files = {
+      source                = "./Routing.ts"
+      environment_variables = { ROUTE_HANDLER = "files" }
+      http                  = { GET = "/files/{proxy+}" }
+    }
+    Any = {
+      source                = "./Routing.ts"
+      environment_variables = { ROUTE_HANDLER = "any" }
+      http                  = { ANY = "/echo/{id}" }
+    }
+    Explicit = {
+      source                = "./Routing.ts"
+      environment_variables = { ROUTE_HANDLER = "explicit" }
+      http                  = { get = "/echo/{id}" }
     }
   }
 }

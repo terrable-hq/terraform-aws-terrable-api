@@ -1,0 +1,31 @@
+info:
+  name: GET collection
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: "{{base_url}}threads"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.handler
+      operator: eq
+      value: "threads"
+    - expression: res.body.routeKey
+      operator: eq
+      value: "GET /threads"
+    - expression: res.body.method
+      operator: eq
+      value: "GET"
+    - expression: res.body.parameterCount
+      operator: eq
+      value: "0"
+
+settings:
+  timeout: 180000
+  followRedirects: false

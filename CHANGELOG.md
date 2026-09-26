@@ -1,5 +1,11 @@
 # Changelog
 
+## 26/09/2026
+
+- Support HTTP V2 static and nested paths, named parameters such as `/threads/{id}`, and terminal greedy routes such as `/files/{proxy+}`. REST V1 remains root-only.
+- Allow the same HTTP method at distinct paths, reject ambiguous or malformed route declarations, and scope Lambda invoke permissions to route paths while preserving existing root identities.
+- Cover routing, parameter extraction, route precedence, authorization overrides and permission boundaries with Terraform contracts and independent Floci API inspection and HTTP requests. Preserve native method-precedence checks in an opt-in AWS lifecycle because Floci chooses ANY before an explicit method at the same path.
+
 ## 13/09/2026
 
 - Create managed FIFO SQS inputs with optional content-based deduplication, generated FIFO names and matching automatic dead-letter queues.

@@ -1,0 +1,19 @@
+info:
+  name: DELETE unsupported method
+  type: http
+  seq: 14
+
+http:
+  method: DELETE
+  url: "{{base_url}}threads"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "404"
+
+settings:
+  timeout: 180000
+  followRedirects: false

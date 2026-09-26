@@ -27,12 +27,13 @@ resource "aws_apigatewayv2_route" "routes" {
 resource "aws_lambda_permission" "v2_routes" {
   for_each = local.api_gateway_v2_routes
 
-  statement_id  = "ApiGatewayV2-${each.value.method}"
+  statement_id  = each.value.path == "/" ? "ApiGatewayV2-${each.value.method}" : "ApiGatewayV2-${each.value.method}-${substr(sha256(each.value.path), 0, 32)}"
   action        = "lambda:InvokeFunction"
   function_name = aws_lambda_function.handlers[each.value.handler].function_name
   principal     = "apigateway.amazonaws.com"
-  # Wildcard only the method for ANY; the trailing slash restricts the root path.
-  source_arn = "${aws_apigatewayv2_api.this[0].execution_arn}/$default/${each.value.method == "ANY" ? "*" : each.value.method}/"
+  # Retain literal path segments; named and greedy parameters need ARN wildcards.
+  # IAM wildcards can span slashes. API Gateway still owns route matching.
+  source_arn = "${aws_apigatewayv2_api.this[0].execution_arn}/$default/${each.value.method == "ANY" ? "*" : each.value.method}/${trimprefix(replace(each.value.path, "/[{][^}]+[}]/", "*"), "/")}"
 }
 
 resource "aws_apigatewayv2_stage" "this" {

@@ -55,7 +55,7 @@ variables {
   }
 }
 
-run "rejects_non_root_v2_paths" {
+run "accepts_non_root_v2_paths" {
   command = plan
   variables {
     handlers = {
@@ -65,7 +65,10 @@ run "rejects_non_root_v2_paths" {
       }
     }
   }
-  expect_failures = [var.handlers]
+  assert {
+    condition     = aws_apigatewayv2_route.routes["GET /nested"].route_key == "GET /nested"
+    error_message = "HTTP APIs must accept ordinary non-root paths."
+  }
 }
 
 run "rejects_unsupported_v2_methods" {

@@ -18,6 +18,7 @@ fi
 terrable_fixture_locks=(
   "tests/integration/floci/sqs/.terraform.lock.hcl"
   "tests/integration/aws/authorizers/.terraform.lock.hcl"
+  "tests/integration/aws/http_paths/.terraform.lock.hcl"
   "tests/integration/floci/authorizers/.terraform.lock.hcl"
   "tests/integration/aws/acm/.terraform.lock.hcl"
   "tests/integration/aws/custom_domain/.terraform.lock.hcl"
