@@ -28,7 +28,7 @@ provider "registry.terraform.io/hashicorp/aws" {
 
 provider "registry.terraform.io/terrable-hq/packager" {
   version     = "0.2.0"
-  constraints = "0.2.0"
+  constraints = ">= 0.2.0, < 0.4.0"
   hashes = [
     "h1:A0MiX1uup0GSJDCUd0IkDbg/QUawieDut1Gm5oFTkwY=",
     "h1:LIMz7AFqjITYLMUMwI+Bpmhu7QRSJh0maVK2AFn4ylM=",

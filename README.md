@@ -5,7 +5,7 @@
 Terrable API aims to provide the compact developer experience of a serverless application manifest while keeping infrastructure declarative, inspectable, and owned by Terraform. A module instance represents one API and, as the project grows, will connect concise handler definitions to API Gateway, Lambda, IAM, logging, and deployment artifacts.
 
 > [!IMPORTANT]
-> Terrable API is experimental and not yet ready for production use. It creates callable API Gateway V2 HTTP APIs or V1 REST APIs with bundled JavaScript/TypeScript Lambdas. Both versions support root, static, nested and parameterized routes with optional Cognito or Lambda authorization. REST V1 supports paths up to 16 segments.
+> Terrable API is experimental and not yet ready for production use. It creates callable API Gateway V2 HTTP APIs or V1 REST APIs with bundled JavaScript, TypeScript and Rust Lambdas. Both versions support root, static, nested and parameterized routes with optional Cognito or Lambda authorization. REST V1 supports paths up to 16 segments.
 
 ## Why Terrable API?
 
@@ -623,14 +623,42 @@ Managed HTTP domains are Regional. Managed REST domains follow `api_gateway_v1.e
 
 ### Lambda packaging
 
-The module uses [`terrable-hq/packager` 0.2.0](https://registry.terraform.io/providers/terrable-hq/packager/0.2.0). `terraform init` installs the provider normally. Its embedded esbuild bundles JavaScript/TypeScript imports into a deterministic ZIP containing CommonJS `index.js`; **Node.js, npm and Rolldown are not required for bundling**. Node.js runs in AWS Lambda, not on the machine running Terraform.
+[Terrable Packager](https://registry.terraform.io/providers/terrable-hq/packager/latest) builds each Lambda when Terraform reads its source, usually at plan time. You can mix languages in one API. All functions default to 128 MB of memory and a 3-second timeout.
 
-- Export a function named `handler`. Lambdas default to `nodejs24.x` and use `index.handler`, 128 MB memory and a 3-second timeout. Set `runtime` to pass another runtime identifier through to AWS for every handler; Terrable does not maintain an allow-list, so new AWS runtime versions do not require a module release.
+```hcl
+module "api" {
+  source   = "../path/to/terrable"
+  api_name = "my_api"
+
+  handlers = {
+    MailboxMessages = {
+      source = "./api/src/bin/mailbox-messages.rs"
+      http   = { GET = "/v1/mailbox/messages" }
+    }
+    Health = {
+      source = "./api/health.ts"
+      http   = { GET = "/health" }
+    }
+  }
+}
+```
+
+**Rust** requires Packager 0.3.x. Before release, use a local provider build with Terraform's `dev_overrides`. Once published, set the Packager version constraint in your root configuration to `~> 0.3.0` and run `terraform init -upgrade` if your lock file selects 0.2.0.
+
+Point `source` at the entry file of a Cargo binary target. Its `main` must run a Lambda Runtime API client, for example through `lambda_http` for an HTTP handler. Packager puts the Linux x86_64 executable at the ZIP root as `bootstrap`. Terrable selects `provided.al2023` and `bootstrap` for each `.rs` source automatically.
+
+Install Cargo and the Linux target (`rustup target add x86_64-unknown-linux-musl`) wherever Terraform runs, including inside any Terraform container. Provide a writable `build_directory` for the ZIP and Cargo build cache. Commit an up-to-date `Cargo.lock` for repeatable builds and read-only sources. Only plan trusted Rust projects, as Cargo can execute build scripts and procedural macros.
+
+**JavaScript and TypeScript** continue to work with Packager 0.2.0. Export a function named `handler`. Embedded esbuild creates a CommonJS `index.js` without requiring a local Node.js installation. The Lambda handler is `index.handler` and the runtime defaults to `nodejs24.x`. Set `runtime` to choose a different Node.js runtime for all JavaScript and TypeScript functions. Rust functions keep their own runtime.
+
+Install third-party JavaScript dependencies into `node_modules` before planning. Packager transpiles TypeScript without type-checking. Native addons, extra assets and bundler plugins are unsupported.
+
+#### Shared Lambda settings
+
 - Set the module-wide `timeout` to change the fallback for every Lambda, or set `handlers.<name>.timeout` for one handler. A handler value takes precedence over the module-wide value. Both accept whole seconds from `1` through AWS Lambda's maximum of `900`; omitting both preserves the 3-second default.
 - Relative handler sources and `build_directory` resolve from the root Terraform configuration. When composing another local module, pass `${path.module}/src/Echo.ts` to locate sources beside that module.
 - Artifacts default to `.terrable/build` (gitignored). Set `build_directory` to a writable absolute or root-relative directory when sources are read-only. Preserve artifacts at the same path between a saved plan and its apply.
 - Changes to imported source files are rebundled and uploaded through Lambda's `source_code_hash`.
-- Install third-party dependencies into `node_modules` before planning. Packager transpiles TypeScript without type-checking and is not a package installer; native addons, extra assets and bundler plugins are not supported by this module.
 - Each Lambda has its own execution role, Terraform-managed `/aws/lambda/<function-name>` log group, and permission to create execution-environment-specific streams and write events only within that group. Set the module-wide `log_retention_days` input to change every handler log group's retention from the 14-day default; application IAM can be added as described below. Memory configuration is not exposed yet.
 - Function and role names are `${api_name}-${handler_name}`; keep the combined name within 64 characters using letters, digits, `_` and `-`.
 
@@ -735,7 +763,7 @@ Inputs:
 | `authorizers` | object | No | Named Cognito or Lambda definitions, referenced by handler defaults and inline method overrides. |
 | `handlers` | object | No | Handler sources, optional named `sqs` inputs and optional mixed shorthand/object HTTP routes, authorization defaults, optional per-handler timeout overrides, and optional handler-specific environment variables. Bundled and deployed for V1 or V2. |
 | `schedules` | `map(object({ handler, expression, enabled?, input? }))` | No | Independent EventBridge rate/cron rules referencing handlers; enabled by default, with optional JSON input. |
-| `runtime` | `string` | No | AWS Lambda runtime identifier for every handler; defaults to `nodejs24.x`. |
+| `runtime` | `string` | No | JavaScript and TypeScript runtime, defaulting to `nodejs24.x`. Rust uses `provided.al2023`. |
 | `timeout` | `number` | No | Lambda timeout in whole seconds used when a handler has no override; accepts `1`-`900` and defaults to `3`. |
 | `global_environment_variables` | `map(string)` | No | Sensitive environment variables applied to every handler; handler-specific values override matching keys. |
 | `global_policies` | `map(string)` | No | Managed IAM policy ARNs attached to every handler role. |
