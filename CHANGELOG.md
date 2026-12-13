@@ -1,5 +1,10 @@
 # Changelog
 
+## 13/12/2026
+
+- Accept Rust Cargo binary sources alongside JavaScript and TypeScript handlers. Each `.rs` function uses `provided.al2023` and `bootstrap`, while Node.js handlers retain the configured runtime.
+- Allow Packager 0.3.x for Rust builds and retain 0.2.0 compatibility for Node.js applications. Cover mixed runtimes and a nested HTTP route in Terraform tests.
+
 ## 26/09/2026
 
 - Support HTTP V2 and REST V1 static and nested paths, named parameters such as `/threads/{id}`, and terminal greedy routes such as `/files/{proxy+}`. REST paths support up to 16 segments with shared parents and validation for conflicting variable children.

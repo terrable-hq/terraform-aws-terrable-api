@@ -204,7 +204,7 @@ variable "global_environment_variables" {
 }
 
 variable "handlers" {
-  description = "JavaScript/TypeScript handlers exporting handler, with optional named SQS inputs and optional shorthand or expanded HTTP routes, handler authorization defaults, optional timeout overrides, and optional environment variables. Sources are relative to the root Terraform configuration."
+  description = "JavaScript/TypeScript handlers exporting handler or Rust Cargo binary sources, with optional named SQS inputs and optional shorthand or expanded HTTP routes, handler authorization defaults, optional timeout overrides, and optional environment variables. Sources are relative to the root Terraform configuration."
   # HTTP values are deliberately heterogeneous. Keep omission distinct from null;
   # converting to optional object attributes would erase public overrides.
   type     = any
@@ -397,7 +397,7 @@ variable "handlers" {
 }
 
 variable "runtime" {
-  description = "AWS Lambda runtime identifier applied to every handler. AWS and the AWS provider determine which values are supported."
+  description = "AWS Lambda runtime identifier for JavaScript and TypeScript. Rust sources use provided.al2023."
   type        = string
   default     = "nodejs24.x"
   nullable    = false

@@ -216,3 +216,41 @@ run "keeps_v1_free_of_v2_route_resources" {
     error_message = "V1 must remain independent of V2 routes, integrations, permissions and stages."
   }
 }
+
+run "selects_rust_bootstrap_alongside_a_custom_node_runtime" {
+  command = apply
+
+  variables {
+    runtime = "nodejs22.x"
+    handlers = {
+      MailboxMessages = {
+        source = "./api/src/bin/mailbox-messages.rs"
+        http   = { GET = "/v1/mailbox/messages" }
+      }
+      Echo = {
+        source = "./src/Echo.ts"
+        http   = { GET = "/echo" }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      data.packager_bundle.handlers["MailboxMessages"].entrypoint == "./api/src/bin/mailbox-messages.rs" &&
+      aws_lambda_function.handlers["MailboxMessages"].filename == data.packager_bundle.handlers["MailboxMessages"].artifact_path &&
+      aws_lambda_function.handlers["MailboxMessages"].source_code_hash == data.packager_bundle.handlers["MailboxMessages"].base64sha256 &&
+      aws_lambda_function.handlers["MailboxMessages"].runtime == "provided.al2023" &&
+      aws_lambda_function.handlers["MailboxMessages"].handler == "bootstrap" &&
+      aws_apigatewayv2_route.routes["GET /v1/mailbox/messages"].target == "integrations/${aws_apigatewayv2_integration.handlers["MailboxMessages"].id}"
+    )
+    error_message = "A Rust source must deploy its packaged bootstrap on the OS-only runtime and serve its configured route."
+  }
+
+  assert {
+    condition = (
+      aws_lambda_function.handlers["Echo"].runtime == "nodejs22.x" &&
+      aws_lambda_function.handlers["Echo"].handler == "index.handler"
+    )
+    error_message = "TypeScript must retain the caller's selected Node.js runtime alongside Rust."
+  }
+}
