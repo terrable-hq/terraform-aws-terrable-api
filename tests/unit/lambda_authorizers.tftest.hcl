@@ -107,3 +107,39 @@ run "configures_rest_token_authorization_and_public_cors" {
     error_message = "REST TOKEN settings must be applied while managed CORS stays public."
   }
 }
+
+run "packages_a_named_authorizer_independently_of_its_route" {
+  command = apply
+  variables {
+    authorizers = {
+      Staff = { lambda = { source = "staff.py >> staff.check", runtime = "python3.12", include = ["auth.py"] } }
+    }
+  }
+  override_data {
+    target = data.packager_bundle.handlers["[\"authorizer\",\"Staff\"]"]
+    values = { resolved_handler = "staff.check" }
+  }
+  assert {
+    condition = (
+      data.packager_bundle.handlers[jsonencode(["authorizer", "Staff"])].include == toset(["auth.py"]) &&
+      data.packager_bundle.handlers[jsonencode(["authorizer", "Staff"])].handler == "staff.py >> staff.check" &&
+      data.packager_bundle.handlers[jsonencode(["authorizer", "Staff"])].target_runtime == "python3.12" &&
+      aws_lambda_function.handlers[jsonencode(["authorizer", "Staff"])].runtime == "python3.12" &&
+      aws_lambda_function.handlers[jsonencode(["authorizer", "Staff"])].handler == "staff.check" &&
+      aws_lambda_function.handlers["Account"].runtime == "nodejs24.x"
+    )
+    error_message = "Lambda authorizers must use their own runtime, includes and resolved handler."
+  }
+}
+
+run "rejects_a_non_string_authorizer_runtime" {
+  command = plan
+  variables { authorizers = { Staff = { lambda = { source = "f.py", runtime = 123 } } } }
+  expect_failures = [var.authorizers]
+}
+
+run "rejects_a_scalar_authorizer_include" {
+  command = plan
+  variables { authorizers = { Staff = { lambda = { source = "f.py", include = "lib.py" } } } }
+  expect_failures = [var.authorizers]
+}

@@ -3,7 +3,8 @@ data "packager_bundle" "handlers" {
 
   name              = each.value.function_name
   handler           = each.value.source
-  target_runtime    = endswith(each.value.source, ".rs") ? "provided.al2023" : var.runtime
+  target_runtime    = coalesce(each.value.runtime, lookup(local.runtime_defaults, local.source_extensions[each.key], var.runtime))
+  include           = each.value.include
   working_directory = path.root
   output_directory  = var.build_directory
 }
@@ -58,6 +59,21 @@ resource "aws_iam_role_policy_attachments_exclusive" "application" {
 }
 
 locals {
+  # Packager validates the selected runtime and resolves the full handler name.
+  # Ignore the optional >> selector when choosing a default from the source.
+  source_extensions = {
+    for name, fn in local.functions : name => reverse(split(".", trimspace(split(">>", fn.source)[0])))[0]
+  }
+  runtime_defaults = {
+    rs     = "provided.al2023"
+    go     = "provided.al2023"
+    py     = "python3.13"
+    rb     = "ruby3.4"
+    java   = "java21"
+    cs     = "dotnet10"
+    csproj = "dotnet10"
+  }
+
   handler_inline_policies = merge([
     for handler_name, handler in local.functions : {
       for policy_name, policy in merge(var.global_inline_policies, handler.inline_policies) :

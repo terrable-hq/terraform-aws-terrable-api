@@ -25,8 +25,12 @@ variable "authorizers" {
 
   validation {
     condition = try(alltrue([for a in values(var.authorizers) : try(a.lambda, null) == null ? true : (
-      length(setsubtract(keys(a.lambda), ["source", "timeout", "environment_variables", "policies", "inline_policies", "type", "identity_sources", "cache_ttl_seconds", "payload_format_version", "enable_simple_responses", "identity_validation_expression"])) == 0 &&
+      length(setsubtract(keys(a.lambda), ["source", "runtime", "include", "timeout", "environment_variables", "policies", "inline_policies", "type", "identity_sources", "cache_ttl_seconds", "payload_format_version", "enable_simple_responses", "identity_validation_expression"])) == 0 &&
       a.lambda.source != null && a.lambda.source == tostring(a.lambda.source) && trimspace(a.lambda.source) != "" &&
+      (try(a.lambda.runtime, null) == null ? true : a.lambda.runtime == tostring(a.lambda.runtime) && trimspace(a.lambda.runtime) != "") &&
+      (try(a.lambda.include, null) == null ? true : can(toset(a.lambda.include)) && alltrue([
+        for file in a.lambda.include : file == tostring(file) && trimspace(file) != ""
+      ])) &&
       contains(var.api_gateway_v1 == null ? ["REQUEST"] : ["REQUEST", "TOKEN"], coalesce(try(a.lambda.type, null), "REQUEST")) &&
       (try(a.lambda.timeout, null) == null ? true : (a.lambda.timeout >= 1 && a.lambda.timeout <= 900 && floor(a.lambda.timeout) == a.lambda.timeout)) &&
       (try(a.lambda.cache_ttl_seconds, null) == null ? true : (a.lambda.cache_ttl_seconds >= 0 && a.lambda.cache_ttl_seconds <= 3600 && floor(a.lambda.cache_ttl_seconds) == a.lambda.cache_ttl_seconds)) &&
@@ -37,7 +41,7 @@ variable "authorizers" {
       (try(a.lambda.enable_simple_responses, null) == null ? true : a.lambda.enable_simple_responses == tobool(a.lambda.enable_simple_responses)) &&
       (try(a.lambda.identity_validation_expression, null) == null ? true : var.api_gateway_v1 != null && try(a.lambda.type, "REQUEST") == "TOKEN" && can(regexall(a.lambda.identity_validation_expression, "")))
     )]), false)
-    error_message = "Lambda authorizers require source, valid timeout/cache settings and API-compatible modes: V1 REQUEST/TOKEN or V2 REQUEST with payload 1.0/2.0; simple responses require 2.0."
+    error_message = "Lambda authorizers need a source, valid timeout and cache settings, and a supported mode (V1 REQUEST/TOKEN or V2 REQUEST with payload 1.0/2.0). Simple responses require 2.0. Use a non-empty runtime string and a collection of file paths for include."
   }
   validation {
     condition = try(alltrue([for a in values(var.authorizers) : try(a.lambda, null) == null ? true : (
@@ -113,6 +117,8 @@ locals {
     { for name, authorizer in local.lambda_authorizers : authorizer.function_key => {
       function_name         = "${var.api_name}-authorizer-${name}"
       source                = try(tostring(var.authorizers[name].lambda.source), "")
+      runtime               = try(tostring(var.authorizers[name].lambda.runtime), null)
+      include               = try(toset(var.authorizers[name].lambda.include), null)
       timeout               = try(tonumber(var.authorizers[name].lambda.timeout), null)
       policies              = try(coalesce(tomap(var.authorizers[name].lambda.policies), {}), {})
       inline_policies       = try(coalesce(tomap(var.authorizers[name].lambda.inline_policies), {}), {})

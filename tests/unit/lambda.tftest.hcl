@@ -335,3 +335,49 @@ run "uses_the_resolved_export_from_the_bundle" {
     error_message = "Forward the full source selector and deploy the Lambda handler returned by Packager."
   }
 }
+
+run "selects_runtimes_per_source_and_forwards_includes" {
+  command = apply
+  variables {
+    runtime = "nodejs22.x"
+    handlers = {
+      Health  = { source = "health.ts" }
+      Legacy  = { source = "legacy.js", runtime = "nodejs24.x" }
+      Worker  = { source = "worker.go" }
+      Report  = { source = "report.py >> report.run", runtime = "python3.14", include = ["lib/helper.py", "data.txt"] }
+      Billing = { source = "billing.rb" }
+      Orders  = { source = "Orders.java>>shop.Orders::create" }
+      Api     = { source = "Api.csproj" }
+      Script  = { source = "Script.cs" }
+    }
+  }
+  assert {
+    condition = alltrue([for name, runtime in {
+      Health  = "nodejs22.x", Legacy = "nodejs24.x", Worker = "provided.al2023", Report = "python3.14",
+      Billing = "ruby3.4", Orders = "java21", Api = "dotnet10", Script = "dotnet10"
+      } : data.packager_bundle.handlers[name].target_runtime == runtime &&
+      aws_lambda_function.handlers[name].runtime == runtime
+    ])
+    error_message = "Each build and Lambda must agree on its runtime, including explicit overrides."
+  }
+  assert {
+    condition = (
+      data.packager_bundle.handlers["Report"].include == toset(["lib/helper.py", "data.txt"]) &&
+      data.packager_bundle.handlers["Report"].handler == "report.py >> report.run" &&
+      data.packager_bundle.handlers["Health"].include == null
+    )
+    error_message = "Include files and named exports must stay local to the selected function."
+  }
+}
+
+run "rejects_an_empty_handler_runtime" {
+  command = plan
+  variables { handlers = { Bad = { source = "f.ts", runtime = " " } } }
+  expect_failures = [var.handlers]
+}
+
+run "rejects_non_string_includes" {
+  command = plan
+  variables { handlers = { Bad = { source = "f.py", include = ["lib.py", 7] } } }
+  expect_failures = [var.handlers]
+}
