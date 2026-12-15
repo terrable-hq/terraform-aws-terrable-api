@@ -3,8 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const [mode, directory, phase, apiId, apiName = "terrable-floci-rest-paths", region = "us-east-1", account = ""] = process.argv.slice(2);
 const read = (name) => JSON.parse(readFileSync(`${directory}/${name}.json`, "utf8"));
-// Floci ignores UpdateResource; the native fixture/account exercises renames.
-const renamed = phase === "updated" && account !== "";
+const renamed = phase === "updated";
 const routes = [
   ["GET", "/", "Root", "GET/"],
   ["GET", "/threads", "Threads", "GET/threads"],
@@ -36,12 +35,7 @@ for (const resource of resources) {
   }
   const methods = routes.filter(([, path]) => path === resource.path).map(([method]) => method);
   if (routedPaths.includes(resource.path)) methods.push("OPTIONS");
-  // Floci 1.7.0 omits resourceMethods even with --embed methods. Each expected
-  // binding is still queried independently through GetMethod below; real AWS
-  // also checks the complete embedded inventory, including intermediate nodes.
-  if (resource.resourceMethods !== undefined || account !== "") {
-    assert.deepEqual(Object.keys(resource.resourceMethods ?? {}).sort(), methods.sort(), `${resource.path}: exact methods, including managed CORS only on routed paths`);
-  }
+  assert.deepEqual(Object.keys(resource.resourceMethods ?? {}).sort(), methods.sort(), `${resource.path}: exact methods, including managed CORS only on routed paths`);
 }
 if (phase === "updated") {
   for (const resource of read("initial-resources").items) {
@@ -52,7 +46,6 @@ if (phase === "updated") {
     }
   }
   assert.notEqual(read("updated-stage").deploymentId, read("initial-stage").deploymentId, "route edits publish a fresh REST deployment");
-  if (!renamed) console.log("KNOWN EMULATOR GAP: Floci ignores UpdateResource patches; parameter/descendant rename checks run on native AWS. Removal/addition, retained parents and redeployment are checked here.");
 }
 const requests = [...routes, ...routedPaths.map((path) => ["OPTIONS", path])];
 if (mode === "collect") {
@@ -67,7 +60,6 @@ if (mode === "collect") {
     "method.response.header.Access-Control-Allow-Credentials": "'true'",
     "method.response.header.Access-Control-Expose-Headers": "'x-request-id'",
   };
-  let omittedCorsMappings = 0;
   for (const [index, [method, path, handler]] of requests.entries()) {
     const observedMethod = read(`${phase}-method-${index}`);
     const integration = read(`${phase}-integration-${index}`);
@@ -79,20 +71,13 @@ if (mode === "collect") {
       assert.ok(integration.uri.includes(`:function:${apiName}-${handler}/invocations`), `${method} ${path}: correct Lambda target`);
     } else {
       assert.equal(integration.type, "MOCK", `${path}: CORS mock`);
-      // Query responses directly: Floci omits their embedded representations.
       const methodResponse = read(`${phase}-method-response-${index}`);
       const integrationResponse = read(`${phase}-integration-response-${index}`);
       assert.equal(methodResponse.statusCode, "200", `${path}: CORS method response`);
       assert.equal(integrationResponse.statusCode, "200", `${path}: CORS integration response`);
-      if (account === "" && methodResponse.responseParameters === undefined && integrationResponse.responseParameters === undefined) {
-        // Floci drops these configured mappings on read and on HTTP responses.
-        // AWS mode and the dedicated native header probes require every value.
-        omittedCorsMappings++;
-      } else {
-        assert.deepEqual(methodResponse.responseParameters,
-          Object.fromEntries(Object.keys(responseParameters).map((key) => [key, true])), `${path}: CORS response declarations`);
-        assert.deepEqual(integrationResponse.responseParameters, responseParameters, `${path}: exact CORS header mappings`);
-      }
+      assert.deepEqual(methodResponse.responseParameters,
+        Object.fromEntries(Object.keys(responseParameters).map((key) => [key, true])), `${path}: CORS response declarations`);
+      assert.deepEqual(integrationResponse.responseParameters, responseParameters, `${path}: exact CORS header mappings`);
     }
   }
   for (const handler of new Set(routes.map(([, , handler]) => handler))) {
@@ -108,6 +93,5 @@ if (mode === "collect") {
     });
     assert.deepEqual(paths.sort(), routes.filter(([, , target]) => target === handler).map(([, , , path]) => path).sort(), `${handler}: exact method/path permissions`);
   }
-  if (omittedCorsMappings) console.log(`KNOWN EMULATOR GAP: Floci omits CORS response header mappings for ${omittedCorsMappings} preflights; native AWS checks require exact mappings and HTTP headers.`);
   console.log("PASS: independently inspected REST route integrations, every CORS preflight, and exact Lambda invoke permissions.");
 } else throw new Error(`Unknown mode: ${mode}`);

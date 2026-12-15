@@ -199,8 +199,7 @@ including FIFO and deduplication attributes, delivery from managed standard/FIFO
 and caller-owned queues to the Lambda log, a no-drift plan, and teardown. This
 does not establish real-AWS FIFO ordering/deduplication semantics, partial
 failure retries, DLQ redrive, KMS or cross-account behavior.
-Floci does not populate the event-source mapping ARN; the fixture verifies its UUID
-and binding instead. AWS consumers receive the provider-reported mapping ARN.
+The fixture verifies the event-source mapping ARN, UUID and queue binding against the deployed Lambda configuration.
 The fixture requires host Python 3 for JSON assertions.
 
 ## What works today
@@ -900,7 +899,7 @@ Other scenarios are `rest-api-regional`, `rest-api-edge`, `rest-api-cors`, `rest
 
 ### Continuous integration
 
-The `Test` workflow runs Terraform tests, provider-lock verification and a deployment matrix covering V2 HTTP with all seven languages, V1 Regional, V1 edge-optimized, V1 CORS, V1 path routing, handler timeouts, schedules, SQS, IAM policies, and V1/V2 authorizers. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno checks, and destroy the deployment. The ordinary API scenarios also update an imported source file and verify the changed responses. The CORS scenario invokes the managed V1 preflight and verifies actual proxy-response headers; the V2 scenario independently inspects the complete native CORS policy. Floci 1.7.0 persists V2 CORS but does not implement its native preflight response, and its V1 data plane routes the mock preflight but omits configured integration-response headers, so exact header mappings remain covered by Terraform contract tests. Floci also cannot delete preflight response resources directly, so the disposable CORS fixture forgets those children immediately before destroy and relies on parent REST API deletion to remove them. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
+The `Test` workflow runs Terraform tests, verifies provider locks and runs 17 independent deployments using [Floci 2.7.0](https://github.com/floci-io/floci/releases/tag/2.7.0). Seven scenarios exercise language packaging. The other ten cover REST APIs, routing, CORS, timeouts, schedules, queues, IAM and authorization. Each job retains HTTP reports even if a later step fails.
 
 `make test-floci` runs all scenarios sequentially locally. Provider caching is optional:
 
@@ -915,9 +914,9 @@ at the identical digest if ECR is unavailable or throttled. If both registries f
 the run stops before deployment. AWS CLI commands and test assertions are never
 retried by this fallback.
 
-Each scenario owns its emulator, network, state, source copy, build artifacts and reports. The harness attempts destroy on failure; if teardown fails, it retains the state and emulator and reports their location for recovery. Apply and destroy use `-parallelism=1` for a known Floci REST-method race; module consumers retain Terraform's normal parallelism.
+Each scenario owns its emulator, network, state, source copy, build artifacts and reports. Terraform runs with its normal parallelism. The harness attempts to destroy the deployment after a failure. If destruction fails, it keeps the state and emulator and reports their location for recovery. The runner only starts Docker cleanup once it has created its own network. It matches both Docker labels and the run's namespace to remove leftover Lambda containers and code volumes.
 
-The shared `scripts/test-floci.sh` runner selects the scenario once and owns engine setup, apply, command helpers, reports and cleanup. Each `tests/integration/floci/<fixture>/test.sh` keeps its configuration and test sequence beside the Terraform it exercises. Configuration selects a test function and, when needed, source-preparation and pre-destroy functions. REST and HTTP authorizers have separate test sequences, so their different status codes and Floci workarounds do not leak into the common lifecycle. The REST-only plan checker lives in the authorizer fixture too. To add a scenario, register its configuration function in the runner and add it to the CI matrix; put its assertions and updates in the fixture. Bruno continues to own HTTP assertions, and AWS CLI checks inspect deployed resource configuration independently.
+The shared `scripts/test-floci.sh` runner selects the scenario and owns engine setup, apply, reporting and cleanup. Each `tests/integration/floci/<fixture>/test.sh` keeps its assertions and optional source preparation beside the Terraform it exercises. Register new scenarios in the runner and CI matrix. Use Bruno for HTTP assertions and the AWS CLI to inspect deployed configuration.
 
 ### Provider lock files
 
@@ -951,7 +950,7 @@ Each API-version scenario verifies the control-plane and observable behaviour:
 1. Apply an ordinary consumer configuration.
 2. Read the API through a separate AWS CLI container and verify its identity and API/protocol type; the V1 scenarios require their selected `REGIONAL` or `EDGE` configuration.
 3. Call GET, POST and PUT with ordinary, empty, JSON and Unicode bodies and require their expected status, complete response body and content type.
-4. Change an imported TypeScript file and apply again.
+4. Change a helper file in the chosen language and apply again.
 5. Call the same endpoints and require the updated response.
 6. Destroy the deployment and clean up its disposable environment.
 
@@ -967,10 +966,10 @@ and the Lambda resource policy independently. The test waits for the real timer
 to deliver the payload into Lambda logs, requires a no-drift plan, removes the
 schedules while checking the function survives, then destroys the deployment.
 
-The handler-timeouts scenario deploys two V2 handlers that each wait five seconds: one has a 2-second override and one inherits the module-wide 3-second timeout. An independent AWS CLI container first requires those exact deployed Lambda settings. Bruno first calls each handler with `?fast=true` (a 100ms wait) and requires `200` with the exact completion body, then calls it without the flag and requires `502`. A handler that cannot start or return a valid proxy response therefore fails the healthy check instead of passing as a timeout. The HTTP status alone does not identify the failure cause; the paired calls and independent timeout configuration check provide the evidence together.
+The handler-timeouts scenario deploys two V2 handlers that each wait five seconds: one uses Node.js 22 and a 2-second override, while the other inherits Node.js 24 and the module-wide 3-second timeout. An independent AWS CLI container first requires those exact deployed Lambda settings. Bruno first calls each handler with `?fast=true` (a 100ms wait) and requires `200` with the exact completion body, then calls it without the flag and requires the HTTP `500` returned by Floci 2.7.0. The runner checks the emulator log for the exact function name and timeout duration of each failed call. A handler that cannot start or return a valid proxy response therefore fails the healthy check instead of passing as a timeout.
 
 The HTTP V2 fixture also independently inspects every route's integration target
-and each Lambda invoke policy, then uses `HTTP Routing/Core` in Bruno to exercise
+and each Lambda invoke policy, then uses the full `HTTP Routing` collection in Bruno to exercise
 static, named, nested and greedy paths, `ANY` methods, query/path separation,
 encoded parameter values and unmatched requests. It requires a no-drift plan after
 HTTP and source-update checks. Terraform tests additionally reject malformed and
@@ -980,28 +979,11 @@ The `rest-api-paths` scenario independently inspects REST parent/child resources
 methods, Lambda integrations, per-path CORS responses and invocation permissions.
 Stored `REST Routing` requests exercise literal, named, nested and greedy paths,
 method selection, CORS, query/path separation and unmatched requests. The fixture
-then removes one leaf and adds another; it verifies the new HTTP behavior, a new
-stage deployment, and stable IDs for shared ancestors.
-Floci omits integration timeouts, MOCK request templates/content handling, and
-CORS response mappings from read-back. The route-update apply uses `-refresh=false`
-after independent inspection because repairing those omitted response mappings
-would call Floci's unsupported response-update APIs. The final refreshed plan
-allows only those exact fixture-specific omissions; other changes fail. Its
-undeletable CORS response children are forgotten only for removed parents and
-final teardown; AWS CLI checks prove the actual parent resources were removed.
-Floci also adds a synthetic `proxy` parameter to
-literal/named routes, includes the entire request path in greedy values, and ignores
-resource-name update patches. Shared HTTP checks still require the exact named
-parameter values and correct route/handler selection. The native-only
-`REST Routing/Parameter Shape` requests retain exact parameter counts, greedy
-values and parent/descendant rename checks. Strict no-drift, parameter renames and
-native response deletion remain real-AWS acceptance checks.
-
-Floci 1.7.0's HTTP V2 router selects `ANY` before an explicit method at the same parameterized path.
-Its fixture therefore inspects both deployed bindings but omits that one runtime
-precedence probe. The unchanged assertion lives in `HTTP Routing/Method Precedence`
-and runs as part of the full collection against AWS. This emulator result does not
-establish native method precedence.
+then replaces a leaf and renames a parameter. The AWS CLI checks that the
+renamed path and its descendants retain their resource IDs, and that the stage
+receives a new deployment. The requests check exact parameter names and counts,
+greedy values, CORS headers and HTTP 403 for unmatched requests. The V2 suite
+checks that an explicit method takes precedence over `ANY` on the same path.
 
 Run `make test-aws-http-paths` explicitly with `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` and optional `AWS_SESSION_TOKEN` to exercise the
@@ -1025,7 +1007,7 @@ The fixtures intentionally use a relative local module source to test this check
 
 ### Real-AWS ACM acceptance
 
-ACM and Route53 are outside Floci's service surface. An opt-in real-AWS lifecycle requests and validates a certificate, passes its ARN through a second module instance in existing-certificate mode, independently reads the issued certificate and validation CNAME through the AWS CLI, requires an empty follow-up plan, and destroys both APIs, the CNAME, and certificate on exit.
+An opt-in real-AWS lifecycle requests and validates a certificate, passes its ARN through a second module instance in existing-certificate mode, independently reads the issued certificate and validation CNAME through the AWS CLI, requires an empty follow-up plan, and destroys both APIs, the CNAME, and certificate on exit.
 
 Use a dedicated test subdomain in a public Route53 hosted zone and short-lived AWS credentials with ACM, Route53, API Gateway, and tagging permissions:
 
@@ -1050,7 +1032,7 @@ Run with `TERRABLE_TEST_API_VERSION=v2` (default), `v1` (Regional REST), and opt
 
 JUnit reports are retained beneath `.terrable/test-results/floci/<scenario>/`. The disposable test does not publish host ports or leave the API running.
 
-**Runtime validation (31/08/2026):** both complete stock-Floci HTTP and REST lifecycles pass locally on Colima/Docker, including updated responses and destroy. A prior macOS/Podman source-update run failed when Floci restarted its Lambda runtime container; Docker is the verified local path. This local result does not establish a Linux CI result.
+**Runtime validation on 15/12/2026** covered all seven HTTP handler languages and the REST scenarios on Floci 2.7.0 with Docker on Colima. Each language passed initial requests, an update to a helper, requests against the updated code, a clean plan and destroy. An earlier macOS Podman run failed when Floci restarted its Lambda runtime container. Linux CI and Podman need separate verification.
 
 With Colima already running, select Docker explicitly:
 
@@ -1064,24 +1046,7 @@ Run `./scripts/test-floci.sh authorizers-v1` or `authorizers-v2` (also included 
 `make test-all` and CI). Both independently inspect deployed authorizers, route
 bindings and invocation permissions through AWS CLI, then use the stored Bruno
 requests for allow/deny decisions, method overrides and authorization changes.
-V2 requires a no-drift plan. V1 checks every planned change and permits only the
-known default integration timeout read-back difference (0 versus 29000 ms); it
-does not claim strict no drift. The real-AWS lifecycle requires strict no drift
-for both APIs.
-
-Pinned Floci 1.7.0 has explicit acceptance limits:
-
-- Its dispatcher sends HEAD through GET. HEAD's public binding is inspected;
-  public HEAD behavior is covered by the real-AWS fixture.
-- REST Cognito enforcement is absent, and route scopes are not reliably retained.
-  Floci checks Cognito configuration without scopes; token/signature/scope
-  enforcement is verified on AWS. V2 missing-token rejection is checked in Bruno.
-- REST DeleteAuthorizer is not implemented. Only the disposable fixture's
-  authorizer child records are removed from Terraform state at teardown; Terraform
-  destroys the API/functions and the isolated emulator is removed. Native
-  authorizer deletion remains part of real-AWS acceptance.
-- The fixture sets a nonempty environment to avoid Floci's existing empty-block
-  read-back difference. Production configuration has no emulator-specific changes.
+Both API versions require a clean follow-up plan after the authorization update. The Staff authorizer uses a Python function with an included helper alongside Node.js handlers. The fixtures check public HEAD bindings and Cognito configuration, and V2 also tests missing JWT rejection. The real-AWS fixture covers public HEAD requests, token signatures and scopes.
 
 Run `make test-aws-authorizers` explicitly with `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` and optional `AWS_SESSION_TOKEN`. This uses

@@ -12,7 +12,7 @@ runtime:
   assertions:
     - expression: res.status
       operator: eq
-      value: "502"
+      value: "500"
 
 settings:
   timeout: 30000

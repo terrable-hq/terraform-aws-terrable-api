@@ -21,7 +21,6 @@ configure_rest_cors() {
   terrable_fixture_args+=(--env TF_VAR_cors_enabled=true)
   fixture_prepare=prepare_cors_sources
   fixture_test=test_rest_cors
-  fixture_prepare_destroy=prepare_cors_destroy
 }
 
 prepare_api_sources() {
@@ -57,20 +56,4 @@ test_rest_cors() {
   run_bruno "API Requests" bundled
   run_bruno "CORS V1" bundled cors
   record_phase initial_http
-}
-
-prepare_cors_destroy() {
-  # Floci 1.7.0 cannot delete these preflight children directly. Forget only
-  # records still present (also safe after a partial apply), then delete the API.
-  local resources resource
-  local addresses=()
-  resources="$(run_terraform state list)" || return 1
-  while IFS= read -r resource; do
-    case "$resource" in
-      'module.subject_v1.aws_api_gateway_integration_response.cors_preflight[0]'|'module.subject_v1.aws_api_gateway_method_response.cors_preflight[0]') addresses+=("$resource") ;;
-    esac
-  done <<< "$resources"
-  if [[ ${#addresses[@]} -gt 0 ]]; then
-    run_terraform state rm -backup=/state/cors-teardown.backup "${addresses[@]}"
-  fi
 }

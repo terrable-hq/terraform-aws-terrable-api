@@ -2,7 +2,6 @@
 configure_rest_authorizers() {
   terrable_fixture_args=(--env TF_VAR_use_v1=true)
   fixture_test=test_rest_authorizers
-  fixture_prepare_destroy=prepare_rest_authorizer_destroy
 }
 
 configure_http_authorizers() {
@@ -66,6 +65,8 @@ update_authorization() {
   terrable_environment_args=(--env TF_VAR_public_patch=true)
   run_terraform apply -auto-approve -input=false -no-color
   run_bruno "Authorizers" 200 updated
+  run_terraform plan -detailed-exitcode -input=false -no-color
+  record_phase authorization_update_and_drift_check
 }
 
 test_http_authorizers() {
@@ -76,8 +77,6 @@ test_http_authorizers() {
   test_authorizer_requests 401
   run_bruno "Authorizers JWT" "" jwt
   update_authorization
-  run_terraform plan -detailed-exitcode -input=false -no-color
-  record_phase authorization_update_and_drift_check
 }
 
 test_rest_authorizers() {
@@ -89,26 +88,4 @@ test_rest_authorizers() {
   # returns a Deny policy (403); HTTP APIs instead prevalidate identity (401).
   test_authorizer_requests 403
   update_authorization
-  run_terraform plan -input=false -no-color -out=/state/authorization.tfplan
-  run_terraform show -json /state/authorization.tfplan > "$terrable_state_dir/authorization-plan.json"
-  "$terrable_engine" run --rm --volume "$terrable_volume" --volume "$terrable_state_volume" \
-    docker.io/library/node:22-bookworm-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5 \
-    /workspace/tests/integration/floci/authorizers/check-plan.mjs /state/authorization-plan.json
-  record_phase authorization_update_and_drift_check
-}
-
-prepare_rest_authorizer_destroy() {
-  # Floci 1.7.0 lacks REST DeleteAuthorizer. Back up and relinquish these
-  # disposable children before deleting their API and isolated emulator.
-  local resources resource
-  local addresses=()
-  resources="$(run_terraform state list)" || return 1
-  while IFS= read -r resource; do
-    case "$resource" in
-      module.subject.aws_api_gateway_authorizer.*) addresses+=("$resource") ;;
-    esac
-  done <<< "$resources"
-  if [[ ${#addresses[@]} -gt 0 ]]; then
-    run_terraform state rm -backup=/state/authorizer-teardown.backup "${addresses[@]}"
-  fi
 }

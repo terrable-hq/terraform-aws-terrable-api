@@ -81,6 +81,21 @@ probe_image_lifecycle() {
 set -eu
 printf '%s\\n' "$*" >> "$MOCK_DIR/calls"
 if [[ "$1" == build ]]; then exit 58; fi
+if [[ "$1" == network && "$2" == create ]]; then
+  echo "$3" > "$MOCK_DIR/network"
+  exit "$MOCK_NETWORK_STATUS"
+fi
+if [[ "$1" == ps || "$1 $2" == 'volume ls' ]]; then
+  network="$(cat "$MOCK_DIR/network")"
+  if [[ "$1" == ps ]]; then
+    echo "floci-aws-$network-echo"
+    echo "floci-aws-other-echo"
+  else
+    echo "floci-aws-$network-code-echo"
+    echo "floci-aws-other-code-echo"
+  fi
+  exit 0
+fi
 image_source=
 for arg in "$@"; do
   case "$arg" in
@@ -129,7 +144,9 @@ esac
         ...process.env,
         TERRABLE_CONTAINER_ENGINE: engine,
         TERRABLE_PROVIDER_CACHE_DIR: '',
+        TERRABLE_FLOCI_IMAGE: '',
         MOCK_DIR: dir,
+        MOCK_NETWORK_STATUS: '0',
         MOCK_PRIMARY_CACHED: '0',
         MOCK_MIRROR_CACHED: '0',
         MOCK_PRIMARY_PULL_STATUS: '0',
@@ -232,5 +249,30 @@ test('failed source staging removes the partial project before any deployment', 
     assert.equal(result.status, 59, diagnostic);
     assert.equal(existsSync(readFileSync(join(dir, 'state-dir'), 'utf8')), false, diagnostic);
     assert.ok(!calls.some(call => call.startsWith('network create ') || call.includes(' apply ')), diagnostic);
+  });
+});
+
+test('a network name collision leaves the existing deployment untouched', () => {
+  imageScenario({ MOCK_PRIMARY_CACHED: '1', MOCK_NETWORK_STATUS: '55' }, ({ result, calls, diagnostic }) => {
+    assert.equal(result.status, 55, diagnostic);
+    assert.deepEqual(calls.filter(call => /^(?:rm |volume rm |network rm |logs )/.test(call)), []);
+  });
+});
+
+test('the default Floci release cleans only its own Lambda containers and code volumes', () => {
+  imageScenario({ MOCK_PRIMARY_CACHED: '1' }, ({ result, calls, diagnostic }) => {
+    assert.equal(result.status, 0, diagnostic);
+    const network = calls.find(call => call.startsWith('network create ')).split(' ')[2];
+    const start = calls.find(call => call.startsWith('run --detach '));
+    assert.match(start, /floci\/floci:2\.7\.0@sha256:[0-9a-f]{64}/);
+    assert.ok(start.includes('FLOCI_DOCKER_HOST_OVERRIDE=floci'), start);
+    for (const command of ['ps ', 'volume ls ']) {
+      const list = calls.find(call => call.startsWith(command));
+      assert.ok(list.includes('label=floci_emulator=floci-aws'), list);
+      assert.ok(list.includes('label=floci_namespace=' + network), list);
+    }
+    assert.ok(calls.includes('rm --force --volumes floci-aws-' + network + '-echo'), diagnostic);
+    assert.ok(calls.includes('volume rm floci-aws-' + network + '-code-echo'), diagnostic);
+    assert.ok(!calls.some(call => call.includes('floci-aws-other-')), diagnostic);
   });
 });

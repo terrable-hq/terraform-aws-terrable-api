@@ -61,7 +61,7 @@ fi
 terrable_engine_name="$(basename "$terrable_engine")"
 terrable_terraform_version="$(tr -d '[:space:]' < "$terrable_root/.terraform-version")"
 terrable_terraform_image="docker.io/hashicorp/terraform:${terrable_terraform_version}"
-terrable_floci_image="${TERRABLE_FLOCI_IMAGE:-docker.io/floci/floci:1.7.0@sha256:bec9b9f749322444a57fb0f00d3e007ffd49015162361aab84ccecd9b4f5f8ed}"
+terrable_floci_image="${TERRABLE_FLOCI_IMAGE:-docker.io/floci/floci:2.7.0@sha256:a1e100040c3930a17ac3cf475a26688bd9c11b87ddfed37a3064259312338687}"
 terrable_aws_cli_image="public.ecr.aws/aws-cli/aws-cli:2.36.14@sha256:72180b996fad939e764434d9a69a9512ed699a061cd5db198feeb2e9533fd750"
 
 # Acquire the inspection tool before creating infrastructure. Public ECR can
@@ -114,7 +114,6 @@ terrable_fixture_args=()
 terrable_environment_args=()
 terrable_floci_env_args=()
 fixture_prepare=:
-fixture_prepare_destroy=:
 # Select once. Each fixture keeps its test sequence beside its Terraform inputs.
 source "$terrable_root/tests/integration/floci/$terrable_fixture/test.sh"
 "$terrable_configure"
@@ -164,8 +163,6 @@ if [[ "$terrable_engine_name" == "podman" || -e /sys/fs/selinux/enforce ]]; then
 fi
 
 run_terraform() {
-  # Floci mutates a shared REST resource method map without synchronization;
-  # parallel PutMethod calls can lose methods. Serialize only this emulator fixture.
   "$terrable_engine" run --rm \
     --network "$terrable_network" \
     ${terrable_identity_args[@]+"${terrable_identity_args[@]}"} \
@@ -174,8 +171,6 @@ run_terraform() {
     ${terrable_environment_args[@]+"${terrable_environment_args[@]}"} \
     --env CHECKPOINT_DISABLE=1 \
     --env TF_DATA_DIR=/state/terraform-data \
-    --env TF_CLI_ARGS_apply=-parallelism=1 \
-    --env TF_CLI_ARGS_destroy=-parallelism=1 \
     --volume "$terrable_volume" \
     --volume "$terrable_state_volume" \
     --workdir "/workspace/tests/integration/floci/$terrable_fixture" \
@@ -236,10 +231,8 @@ assert_rest_api() {
   assert_api_description "$description" "$1" "$2"
 }
 
-# A fixture may need a documented emulator workaround immediately before destroy.
-# Never discard state or the emulator if either preparation or destroy fails.
+# Keep the state and emulator available if Terraform cannot destroy the fixture.
 destroy_fixture() {
-  "$fixture_prepare_destroy" || return 1
   run_terraform destroy -auto-approve -input=false -no-color || return 1
   terrable_may_have_state=false
 }
@@ -259,12 +252,19 @@ cleanup() {
   fi
 
   "$terrable_engine" rm --force --volumes "$terrable_floci_container" >/dev/null 2>&1 || true
-  # Reap only this run's Lambda containers, including any left by a failed apply.
+  # Scope fallback cleanup by both the emulator label and this run's namespace.
+  local filters=(--filter label=floci_emulator=floci-aws --filter "label=floci_namespace=$terrable_network")
   while IFS= read -r child_name; do
-    if [[ "$child_name" == "floci-${terrable_network}-"* ]]; then
+    if [[ "$child_name" == "floci-aws-${terrable_network}-"* ]]; then
       "$terrable_engine" rm --force --volumes "$child_name" >/dev/null 2>&1 || true
     fi
-  done < <("$terrable_engine" ps --all --format '{{.Names}}')
+  done < <("$terrable_engine" ps --all "${filters[@]}" --format '{{.Names}}')
+  # Named Lambda code volumes survive docker rm --volumes.
+  while IFS= read -r child_name; do
+    if [[ "$child_name" == "floci-aws-${terrable_network}-code-"* ]]; then
+      "$terrable_engine" volume rm "$child_name" >/dev/null 2>&1 || true
+    fi
+  done < <("$terrable_engine" volume ls --quiet "${filters[@]}")
   "$terrable_engine" network rm "$terrable_network" >/dev/null 2>&1 || true
 
   if [[ "$terrable_state_dir" == /tmp/terrable-floci.* || "$terrable_state_dir" == /private/tmp/terrable-floci.* ]]; then
@@ -276,11 +276,12 @@ cleanup() {
   exit "$exit_code"
 }
 
+# A name collision can belong to a retained deployment. Until network creation
+# succeeds, only the temporary directory belongs to this run.
+"$terrable_engine" network create "$terrable_network" >/dev/null
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-
-"$terrable_engine" network create "$terrable_network" >/dev/null
 
 # The guarded array expansions support empty arrays under macOS Bash 3.2 + nounset.
 "$terrable_engine" run --detach \
@@ -293,7 +294,7 @@ trap 'exit 143' TERM
   --env FLOCI_HOSTNAME=floci \
   --env FLOCI_DOCKER_RESOURCE_NAMESPACE="$terrable_network" \
   --env FLOCI_SERVICES_LAMBDA_DOCKER_NETWORK="$terrable_network" \
-  --env FLOCI_SERVICES_LAMBDA_DOCKER_HOST_OVERRIDE=floci \
+  --env FLOCI_DOCKER_HOST_OVERRIDE=floci \
   --volume "$terrable_docker_socket:/var/run/docker.sock" \
   "$terrable_floci_image" >/dev/null
 
