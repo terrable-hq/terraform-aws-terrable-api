@@ -37,6 +37,11 @@ variable "root_source" {
   default = "/state/src/Echo.ts >> index.echo"
 }
 
+variable "root_include" {
+  type    = set(string)
+  default = null
+}
+
 module "subject" {
   source = "../../../.."
 
@@ -59,7 +64,9 @@ module "subject" {
   build_directory = "/state/build"
   handlers = {
     TestHandler = {
-      source = var.root_source
+      source  = var.root_source
+      include = var.root_include
+      timeout = 30
       # Floci retains an empty environment block after code updates. A real
       # value keeps the source-update and strict no-drift checks meaningful.
       environment_variables = { ROUTE_HANDLER = "root" }

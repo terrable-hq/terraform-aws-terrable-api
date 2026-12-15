@@ -856,7 +856,7 @@ Selecting V1 replaces the V2 API rather than upgrading it in place; review the p
 - Python 3 for the SQS integration fixture.
 - Docker or Podman with a running container engine.
 
-Terraform, Floci, the AWS CLI and Bruno run in pinned upstream container images; provider versions are recorded in the dependency lock files. A host Terraform, AWS CLI, Bruno, Node.js, Rolldown, Java or Maven installation is not required.
+Terraform, Floci, the AWS CLI and Bruno run in pinned upstream container images; provider versions are recorded in the dependency lock files. No host Terraform, AWS CLI, Bruno or Lambda language SDKs are needed. The compiled-language scenarios build local images from pinned toolchains. Allow network access for images and build dependencies. On ARM, Docker must be able to execute Linux x86-64 binaries for the Rust and Go Lambdas.
 
 The Floci test mounts the engine's Docker-compatible socket so it can launch real Lambda runtime containers. This gives Floci control of that engine: use a trusted local development engine, not a production daemon. Podman's socket is detected automatically; use `TERRABLE_DOCKER_SOCKET=/path/to/socket` for a nonstandard Docker socket. No host ports or real AWS credentials are used.
 
@@ -876,13 +876,31 @@ make test-locks
 make test-all
 ```
 
-Run one integration scenario with `./scripts/test-floci.sh <scenario>`, where `<scenario>` is `http-api`, `rust-http-api`, `rest-api-regional`, `rest-api-edge`, `rest-api-cors`, `rest-api-paths`, `handler-timeouts`, `schedules`, `sqs`, `iam-policies`, `authorizers-v1`, or `authorizers-v2`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+### Verify a Lambda handler
 
-The `http-api` scenario invokes a named TypeScript export. The `rust-http-api` scenario runs the same HTTP checks against a Cargo binary alongside Node.js routes. It builds a pinned Rust container with the Linux musl target, so the host needs no Rust installation. Both inspect deployed runtimes, handlers and log retention, change an imported source file, invoke again and check for drift.
+Run one scenario with `./scripts/test-floci.sh <scenario>`. For example, this command builds and deploys the C# project, invokes it, changes a second C# source file and verifies the new responses. It works without a local .NET installation.
+
+```shell
+./scripts/test-floci.sh dotnet-http-api
+```
+
+| Scenario | Root Lambda | Build environment |
+| --- | --- | --- |
+| `http-api` | Node.js 22, TypeScript named export | Built-in esbuild |
+| `rust-http-api` | Rust Cargo binary | Rust with the Linux musl target |
+| `go-http-api` | Go main package | Go with locked modules |
+| `python-http-api` | Python 3.13 with an included module | Stock Terraform image |
+| `ruby-http-api` | Ruby 3.4 with an included helper | Stock Terraform image |
+| `java-http-api` | Java 21 named method | Maven and JDK 21 |
+| `dotnet-http-api` | .NET 10 named method | .NET 10 SDK |
+
+Each scenario deploys a V2 API with the selected handler alongside Node routes. The AWS CLI checks the live runtime, handler, retention, routes and permissions. The same Bruno collection checks GET, POST and PUT, including JSON, empty and Unicode bodies, before and after a helper changes. A final plan checks for drift before destroy. Find JUnit reports and phase timings in `.terrable/test-results/floci/<scenario>/`.
+
+Other scenarios are `rest-api-regional`, `rest-api-edge`, `rest-api-cors`, `rest-api-paths`, `handler-timeouts`, `schedules`, `sqs`, `iam-policies`, `authorizers-v1` and `authorizers-v2`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
 
 ### Continuous integration
 
-The `Test` workflow runs Terraform tests, provider-lock verification and a deployment matrix covering V2 HTTP with Node.js and Rust, V1 Regional, V1 edge-optimized, V1 CORS, V1 path routing, handler timeouts, schedules, SQS, IAM policies, and V1/V2 authorizers. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno checks, and destroy the deployment. The ordinary API scenarios also update an imported source file and verify the changed responses. The CORS scenario invokes the managed V1 preflight and verifies actual proxy-response headers; the V2 scenario independently inspects the complete native CORS policy. Floci 1.7.0 persists V2 CORS but does not implement its native preflight response, and its V1 data plane routes the mock preflight but omits configured integration-response headers, so exact header mappings remain covered by Terraform contract tests. Floci also cannot delete preflight response resources directly, so the disposable CORS fixture forgets those children immediately before destroy and relies on parent REST API deletion to remove them. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
+The `Test` workflow runs Terraform tests, provider-lock verification and a deployment matrix covering V2 HTTP with all seven languages, V1 Regional, V1 edge-optimized, V1 CORS, V1 path routing, handler timeouts, schedules, SQS, IAM policies, and V1/V2 authorizers. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno checks, and destroy the deployment. The ordinary API scenarios also update an imported source file and verify the changed responses. The CORS scenario invokes the managed V1 preflight and verifies actual proxy-response headers; the V2 scenario independently inspects the complete native CORS policy. Floci 1.7.0 persists V2 CORS but does not implement its native preflight response, and its V1 data plane routes the mock preflight but omits configured integration-response headers, so exact header mappings remain covered by Terraform contract tests. Floci also cannot delete preflight response resources directly, so the disposable CORS fixture forgets those children immediately before destroy and relies on parent REST API deletion to remove them. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
 
 `make test-floci` runs all scenarios sequentially locally. Provider caching is optional:
 

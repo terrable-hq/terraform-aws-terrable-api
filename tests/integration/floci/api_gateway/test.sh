@@ -38,7 +38,7 @@ test_api_source_update() {
   run_bruno "API Requests" bundled
   record_phase initial_http
   local update="${1:-$terrable_root/tests/integration/floci/api_gateway/updated-message.ts}"
-  cp "$update" "$terrable_state_dir/src/message.${update##*.}"
+  cp "$update" "$terrable_state_dir/src/${2:-message.ts}"
   run_terraform apply -auto-approve -input=false -no-color
   record_phase source_update
   run_bruno "API Requests" updated

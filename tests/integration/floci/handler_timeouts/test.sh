@@ -9,17 +9,18 @@ prepare_timeout_sources() {
   cp "$terrable_root/tests/integration/floci/handler_timeouts/Slow.ts" "$terrable_state_dir/src/"
 }
 
-assert_function_timeout() {
-  local function_name="$1" expected_timeout="$2" actual_timeout
+assert_function_settings() {
+  local function_name="$1" expected_timeout="$2" expected_runtime="$3" config timeout runtime
 
-  actual_timeout="$(run_aws lambda get-function-configuration \
+  config="$(run_aws lambda get-function-configuration \
     --function-name "$function_name" \
     --endpoint-url http://floci:4566 \
-    --query Timeout \
+    --query '[Timeout,Runtime]' \
     --output text)"
 
-  if [[ "$actual_timeout" != "$expected_timeout" ]]; then
-    echo "Unexpected timeout for $function_name: $actual_timeout; expected $expected_timeout." >&2
+  read -r timeout runtime <<< "$config"
+  if [[ "$timeout" != "$expected_timeout" || "$runtime" != "$expected_runtime" ]]; then
+    echo "Unexpected settings for $function_name: $config, expected $expected_timeout and $expected_runtime." >&2
     return 1
   fi
 }
@@ -27,8 +28,8 @@ assert_function_timeout() {
 test_timeouts() {
   assert_http_api terrable-floci-timeout-test
   record_phase control_plane
-  assert_function_timeout "$(run_terraform output -raw override_function_name)" 2
-  assert_function_timeout "$(run_terraform output -raw global_function_name)" 3
+  assert_function_settings "$(run_terraform output -raw override_function_name)" 2 nodejs22.x
+  assert_function_settings "$(run_terraform output -raw global_function_name)" 3 nodejs24.x
   record_phase function_timeouts
 
   # The timeout collection proves both slow handlers fail at the HTTP boundary.

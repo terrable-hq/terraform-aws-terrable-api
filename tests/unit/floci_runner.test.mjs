@@ -54,15 +54,23 @@ const mirrorCliImage = `docker.io/amazon/aws-cli:2.36.14@${awsCliDigest}`;
 
 // Run the real runner with a tiny fixture so these assertions exercise startup
 // and failure handling independently of API behavior or an external registry.
-function imageScenario(settings, inspect) {
+function imageScenario(settings, inspect, scenario = 'handler-timeouts') {
   const dir = mkdtempSync(join(tmpdir(), 'floci-image-runner-'));
+  writeFileSync(join(dir, 'calls'), '');
   const root = join(dir, 'repo');
   mkdirSync(root);
   for (const path of ['scripts', 'tests/integration/floci', '.terraform-version', '.bruno-image']) {
     cpSync(resolve(path), join(root, path), { recursive: true });
   }
   writeFileSync(join(root, 'tests/integration/floci/handler_timeouts/test.sh'), `
-configure_timeouts() { fixture_test=probe_image_lifecycle; }
+configure_timeouts() {
+  fixture_test=probe_image_lifecycle
+  if [[ "$MOCK_PREPARE_FAILURE" == 1 ]]; then fixture_prepare=fail_prepare; fi
+}
+fail_prepare() {
+  printf '%s' "$terrable_state_dir" > "$MOCK_DIR/state-dir"
+  return 59
+}
 probe_image_lifecycle() {
   run_aws apigatewayv2 get-api --api-id "$terrable_api_id" --endpoint-url http://floci:4566 >/dev/null
   return "$MOCK_ASSERTION_STATUS"
@@ -72,6 +80,7 @@ probe_image_lifecycle() {
   writeFileSync(engine, `#!/usr/bin/env bash
 set -eu
 printf '%s\\n' "$*" >> "$MOCK_DIR/calls"
+if [[ "$1" == build ]]; then exit 58; fi
 image_source=
 for arg in "$@"; do
   case "$arg" in
@@ -115,7 +124,7 @@ case " $* " in
 esac
 `, { mode: 0o755 });
   try {
-    const result = spawnSync('bash', [join(root, 'scripts/test-floci.sh'), 'handler-timeouts'], {
+    const result = spawnSync('bash', [join(root, 'scripts/test-floci.sh'), scenario], {
       env: {
         ...process.env,
         TERRABLE_CONTAINER_ENGINE: engine,
@@ -127,12 +136,13 @@ esac
         MOCK_MIRROR_PULL_STATUS: '0',
         MOCK_CLI_STATUS: '0',
         MOCK_ASSERTION_STATUS: '0',
+        MOCK_PREPARE_FAILURE: '0',
         ...settings,
       },
       encoding: 'utf8',
     });
     const calls = readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n');
-    inspect({ result, calls, diagnostic: result.stdout + result.stderr + '\n' + calls.join('\n') });
+    inspect({ result, calls, dir, diagnostic: result.stdout + result.stderr + '\n' + calls.join('\n') });
   } finally {
     const statePath = join(dir, 'state-dir');
     if (existsSync(statePath)) rmSync(readFileSync(statePath, 'utf8'), { recursive: true, force: true });
@@ -206,3 +216,21 @@ for (const [failure, settings, status] of [
     });
   });
 }
+
+for (const language of ['rust', 'go', 'dotnet', 'java']) {
+  test(`${language} builder failure stops before starting Floci`, () => {
+    imageScenario({ MOCK_PRIMARY_CACHED: '1' }, ({ result, calls, diagnostic }) => {
+      assert.equal(result.status, 58, diagnostic);
+      assert.ok(calls.some(call => call.startsWith('build ') && call.endsWith('/' + language)), diagnostic);
+      assert.ok(!calls.some(call => call.startsWith('network create ') || call.includes(' apply ')), diagnostic);
+    }, `${language}-http-api`);
+  });
+}
+
+test('failed source staging removes the partial project before any deployment', () => {
+  imageScenario({ MOCK_PRIMARY_CACHED: '1', MOCK_PREPARE_FAILURE: '1' }, ({ result, calls, dir, diagnostic }) => {
+    assert.equal(result.status, 59, diagnostic);
+    assert.equal(existsSync(readFileSync(join(dir, 'state-dir'), 'utf8')), false, diagnostic);
+    assert.ok(!calls.some(call => call.startsWith('network create ') || call.includes(' apply ')), diagnostic);
+  });
+});
