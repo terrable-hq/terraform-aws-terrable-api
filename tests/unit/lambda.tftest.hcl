@@ -26,16 +26,18 @@ mock_provider "packager" {}
 override_data {
   target = data.packager_bundle.handlers["Echo"]
   values = {
-    artifact_path = "/build/echo.zip"
-    base64sha256  = "echo-artifact-hash"
+    resolved_handler = "index.handler"
+    artifact_path    = "/build/echo.zip"
+    base64sha256     = "echo-artifact-hash"
   }
 }
 
 override_data {
   target = data.packager_bundle.handlers["Other"]
   values = {
-    artifact_path = "/build/other.zip"
-    base64sha256  = "other-artifact-hash"
+    resolved_handler = "index.handler"
+    artifact_path    = "/build/other.zip"
+    base64sha256     = "other-artifact-hash"
   }
 }
 
@@ -80,7 +82,8 @@ run "bundles_each_handler_once_and_deploys_its_artifact" {
     condition = alltrue([
       for name, handler in var.handlers :
       data.packager_bundle.handlers[name].name == "${var.api_name}-${name}" &&
-      data.packager_bundle.handlers[name].entrypoint == handler.source &&
+      data.packager_bundle.handlers[name].handler == handler.source &&
+      data.packager_bundle.handlers[name].target_runtime == "nodejs24.x" &&
       data.packager_bundle.handlers[name].working_directory == path.root &&
       data.packager_bundle.handlers[name].output_directory == ".terrable/build" &&
       aws_lambda_function.handlers[name].filename == data.packager_bundle.handlers[name].artifact_path &&
@@ -172,11 +175,11 @@ run "supports_a_writable_custom_build_directory" {
 run "uses_the_caller_selected_lambda_runtime" {
   command = plan
   variables {
-    runtime = "nodejs20.x"
+    runtime = "nodejs22.x"
   }
   assert {
     condition = alltrue([
-      for function in values(aws_lambda_function.handlers) : function.runtime == "nodejs20.x"
+      for function in values(aws_lambda_function.handlers) : function.runtime == "nodejs22.x"
     ])
     error_message = "Every Lambda must use the caller-selected runtime."
   }
@@ -312,5 +315,23 @@ run "does_not_deploy_an_empty_rest_api" {
       length(aws_api_gateway_deployment.this) == 0 && length(aws_api_gateway_stage.this) == 0 && output.api_endpoint == null
     )
     error_message = "An empty REST API must not try to deploy without methods or produce an endpoint."
+  }
+}
+
+run "uses_the_resolved_export_from_the_bundle" {
+  command = apply
+  variables {
+    handlers = { Orders = { source = "./orders.ts >> index.create" } }
+  }
+  override_data {
+    target = data.packager_bundle.handlers["Orders"]
+    values = { resolved_handler = "index.create" }
+  }
+  assert {
+    condition = (
+      data.packager_bundle.handlers["Orders"].handler == "./orders.ts >> index.create" &&
+      aws_lambda_function.handlers["Orders"].handler == "index.create"
+    )
+    error_message = "Forward the full source selector and deploy the Lambda handler returned by Packager."
   }
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 15/12/2026
+
+- Require Packager 0.4.x for Node.js and Rust. Existing source paths still work, and handlers and Lambda authorizers can select named exports with `>>`. Update older provider pins and Node 20 runtimes before upgrading.
+- Verify TypeScript and Rust deployments with the published provider, containerised builds, independent Lambda configuration checks and HTTP requests before and after a source update.
+
 ## 13/12/2026
 
 - Accept Rust Cargo binary sources alongside JavaScript and TypeScript handlers. Each `.rs` function uses `provided.al2023` and `bootstrap`, while Node.js handlers retain the configured runtime.

@@ -26,7 +26,7 @@ module "example_api" {
   version = "~> 0.1"
 
   api_name = "example-api"
-  runtime  = "nodejs20.x"
+  runtime  = "nodejs22.x"
 
   handlers = {
     ExampleHandler = {
@@ -643,21 +643,21 @@ module "api" {
 }
 ```
 
-**Rust** requires Packager 0.3.x. Before release, use a local provider build with Terraform's `dev_overrides`. Once published, set the Packager version constraint in your root configuration to `~> 0.3.0` and run `terraform init -upgrade` if your lock file selects 0.2.0.
+**Upgrading to Packager 0.4.x** requires removing any development override, updating older root provider constraints to `~> 0.4.0` and running `terraform init -upgrade`. Review the lockfile and plan before applying. Existing `source` paths still work. Replace `nodejs20.x` with a supported runtime. Packager now checks the source against the target runtime at plan time.
 
-Point `source` at the entry file of a Cargo binary target. Its `main` must run a Lambda Runtime API client, for example through `lambda_http` for an HTTP handler. Packager puts the Linux x86_64 executable at the ZIP root as `bootstrap`. Terrable selects `provided.al2023` and `bootstrap` for each `.rs` source automatically.
+**Rust** uses a Cargo binary target. Point `source` at its entry file. Its `main` must run a Lambda Runtime API client, for example through `lambda_http` for an HTTP handler. Packager puts the Linux x86_64 executable at the ZIP root as `bootstrap`. Terrable selects `provided.al2023` and `bootstrap` for each `.rs` source automatically.
 
 Install Cargo and the Linux target (`rustup target add x86_64-unknown-linux-musl`) wherever Terraform runs, including inside any Terraform container. Provide a writable `build_directory` for the ZIP and Cargo build cache. Commit an up-to-date `Cargo.lock` for repeatable builds and read-only sources. Only plan trusted Rust projects, as Cargo can execute build scripts and procedural macros.
 
-**JavaScript and TypeScript** continue to work with Packager 0.2.0. Export a function named `handler`. Embedded esbuild creates a CommonJS `index.js` without requiring a local Node.js installation. The Lambda handler is `index.handler` and the runtime defaults to `nodejs24.x`. Set `runtime` to choose a different Node.js runtime for all JavaScript and TypeScript functions. Rust functions keep their own runtime.
+**JavaScript and TypeScript** use embedded esbuild to produce a CommonJS `index.js`. Export `handler` or select a named export with `source = "./orders.ts >> index.create"`. This syntax also works for Lambda authorizers. Use the full Lambda handler name after `>>`. Packager does not check whether the export exists. The default runtime is `nodejs24.x`, with `nodejs22.x` and `nodejs26.x` also supported.
 
-Install third-party JavaScript dependencies into `node_modules` before planning. Packager transpiles TypeScript without type-checking. Native addons, extra assets and bundler plugins are unsupported.
+Standalone files need no Node.js installation. In a project with dependencies, provide npm, pnpm or Yarn on the Terraform runner and allow access to the package registry. Packager restores dependencies in isolation with lifecycle scripts disabled. Planning can create a missing lockfile. Commit it for repeatable builds and update stale locks using your package manager. TypeScript is transpiled without type checking. Native addons and extra assets are unsupported for Node.js.
 
 #### Shared Lambda settings
 
 - Set the module-wide `timeout` to change the fallback for every Lambda, or set `handlers.<name>.timeout` for one handler. A handler value takes precedence over the module-wide value. Both accept whole seconds from `1` through AWS Lambda's maximum of `900`; omitting both preserves the 3-second default.
 - Relative handler sources and `build_directory` resolve from the root Terraform configuration. When composing another local module, pass `${path.module}/src/Echo.ts` to locate sources beside that module.
-- Artifacts default to `.terrable/build` (gitignored). Set `build_directory` to a writable absolute or root-relative directory when sources are read-only. Preserve artifacts at the same path between a saved plan and its apply.
+- Artifacts default to `.terrable/build/<sha256>/<name>.zip` (gitignored). Keep each ZIP until all saved plans that reference it expire. Set `build_directory` to a writable absolute or root-relative directory when sources are read-only. Preserve artifacts at the same path between a saved plan and its apply.
 - Changes to imported source files are rebundled and uploaded through Lambda's `source_code_hash`.
 - Each Lambda has its own execution role, Terraform-managed `/aws/lambda/<function-name>` log group, and permission to create execution-environment-specific streams and write events only within that group. Set the module-wide `log_retention_days` input to change every handler log group's retention from the 14-day default; application IAM can be added as described below. Memory configuration is not exposed yet.
 - Function and role names are `${api_name}-${handler_name}`; keep the combined name within 64 characters using letters, digits, `_` and `-`.
@@ -850,13 +850,15 @@ make test-locks
 make test-all
 ```
 
-Run one integration scenario with `./scripts/test-floci.sh <scenario>`, where `<scenario>` is `http-api`, `rest-api-regional`, `rest-api-edge`, `rest-api-cors`, `rest-api-paths`, `handler-timeouts`, `schedules`, `sqs`, `iam-policies`, `authorizers-v1`, or `authorizers-v2`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+Run one integration scenario with `./scripts/test-floci.sh <scenario>`, where `<scenario>` is `http-api`, `rust-http-api`, `rest-api-regional`, `rest-api-edge`, `rest-api-cors`, `rest-api-paths`, `handler-timeouts`, `schedules`, `sqs`, `iam-policies`, `authorizers-v1`, or `authorizers-v2`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+
+The `http-api` scenario invokes a named TypeScript export. The `rust-http-api` scenario runs the same HTTP checks against a Cargo binary alongside Node.js routes. It builds a pinned Rust container with the Linux musl target, so the host needs no Rust installation. Both inspect deployed runtimes, handlers and log retention, change an imported source file, invoke again and check for drift.
 
 ### Continuous integration
 
-The `Test` workflow runs Terraform tests, provider-lock verification and an eleven-scenario integration matrix: V2 HTTP, V1 Regional, V1 edge-optimized, V1 CORS, V1 path routing, handler timeouts, schedules, SQS, IAM policies, and V1/V2 authorizers. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno checks, and destroy the deployment. The ordinary API scenarios also update an imported source file and verify the changed responses. The CORS scenario invokes the managed V1 preflight and verifies actual proxy-response headers; the V2 scenario independently inspects the complete native CORS policy. Floci 1.7.0 persists V2 CORS but does not implement its native preflight response, and its V1 data plane routes the mock preflight but omits configured integration-response headers, so exact header mappings remain covered by Terraform contract tests. Floci also cannot delete preflight response resources directly, so the disposable CORS fixture forgets those children immediately before destroy and relies on parent REST API deletion to remove them. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
+The `Test` workflow runs Terraform tests, provider-lock verification and a deployment matrix covering V2 HTTP with Node.js and Rust, V1 Regional, V1 edge-optimized, V1 CORS, V1 path routing, handler timeouts, schedules, SQS, IAM policies, and V1/V2 authorizers. The API scenarios inspect the deployed API through an independent AWS CLI container, run the stored Bruno checks, and destroy the deployment. The ordinary API scenarios also update an imported source file and verify the changed responses. The CORS scenario invokes the managed V1 preflight and verifies actual proxy-response headers; the V2 scenario independently inspects the complete native CORS policy. Floci 1.7.0 persists V2 CORS but does not implement its native preflight response, and its V1 data plane routes the mock preflight but omits configured integration-response headers, so exact header mappings remain covered by Terraform contract tests. Floci also cannot delete preflight response resources directly, so the disposable CORS fixture forgets those children immediately before destroy and relies on parent REST API deletion to remove them. The timeout scenario independently checks deployed Lambda configuration before Bruno verifies the consumer-visible timeout responses. The IAM scenario enables Floci's policy evaluator, independently checks every role's managed and inline policy inventory, then uses the stored Bruno IAM requests to verify the global/local allow and deny matrix returned by three Lambda handlers. HTTP reports are retained even when a later step fails.
 
-`make test-floci` runs all eleven scenarios sequentially locally. Provider caching is optional:
+`make test-floci` runs all scenarios sequentially locally. Provider caching is optional:
 
 ```shell
 TERRABLE_PROVIDER_CACHE_DIR="$PWD/.terrable/provider-cache" make test-floci
@@ -875,18 +877,15 @@ The shared `scripts/test-floci.sh` runner selects the scenario once and owns eng
 
 ### Provider lock files
 
-The root, four Floci fixtures, and opt-in real-AWS ACM and custom-domain fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
+The root and all Floci and real-AWS fixture lock files must contain the unpacked-package (`h1:`) checksums for `linux_amd64` (GitHub Actions/Intel) and `linux_arm64` (ARM containers, including Apple Silicon). Signed ZIP (`zh:`) checksums allow installation, but read-only init cannot save the platform's missing `h1:` checksum for subsequent validation. Keep `-lockfile=readonly` enabled in tests.
 
 After changing provider versions, regenerate the platform checksums and synchronise the fixture:
 
 ```shell
 ./scripts/terraform.sh providers lock -platform=linux_amd64 -platform=linux_arm64
-cp .terraform.lock.hcl tests/integration/aws/acm/.terraform.lock.hcl
-cp .terraform.lock.hcl tests/integration/aws/custom_domain/.terraform.lock.hcl
-cp .terraform.lock.hcl tests/integration/floci/api_gateway/.terraform.lock.hcl
-cp .terraform.lock.hcl tests/integration/floci/handler_timeouts/.terraform.lock.hcl
-cp .terraform.lock.hcl tests/integration/floci/http_api/.terraform.lock.hcl
-cp .terraform.lock.hcl tests/integration/floci/iam_policies/.terraform.lock.hcl
+for fixture in tests/integration/{aws,floci}/*/.terraform.lock.hcl; do
+  cp .terraform.lock.hcl "$fixture"
+done
 make test-locks
 ```
 
@@ -898,7 +897,7 @@ make test-locks
 
 For local use, open this checkout's `Terrable Testing` directory in Bruno. The requests are the same files CI runs; there is no generated collection or separate assertion script. `Test.base_url` is deliberately blank because each disposable deployment gets its own endpoint.
 
-- Run `make test-floci` for all ten deployed scenarios, or `./scripts/test-floci.sh http-api` for one. The runner supplies the endpoint, selects the appropriate folders, saves JUnit reports, and tears down the deployment.
+- Run `make test-floci` for every deployed scenario, or `./scripts/test-floci.sh http-api` for one. The runner supplies the endpoint, selects the appropriate folders, saves JUnit reports, and tears down the deployment.
 - For a deployment you already have running, select the `Test` environment in Bruno and set `base_url` and `expected_prefix` to match that fixture. Run the matching folder; the folders target different fixture deployments and are not one collection-wide sequence.
 - `./scripts/bruno.sh <api-endpoint> [expected-prefix]` runs `API Requests` against an existing fixture endpoint. `TERRABLE_BRUNO_FOLDER` selects another folder.
 - `make test` runs only the fast unit checks; `make test-all` also verifies provider locks and runs every Floci scenario.

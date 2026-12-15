@@ -2,7 +2,8 @@ data "packager_bundle" "handlers" {
   for_each = local.functions
 
   name              = each.value.function_name
-  entrypoint        = each.value.source
+  handler           = each.value.source
+  target_runtime    = endswith(each.value.source, ".rs") ? "provided.al2023" : var.runtime
   working_directory = path.root
   output_directory  = var.build_directory
 }
@@ -57,9 +58,6 @@ resource "aws_iam_role_policy_attachments_exclusive" "application" {
 }
 
 locals {
-  # Packager 0.2.0 remains usable for Node-only deployments and has no runtime outputs.
-  is_rust = { for name, fn in local.functions : name => endswith(fn.source, ".rs") }
-
   handler_inline_policies = merge([
     for handler_name, handler in local.functions : {
       for policy_name, policy in merge(var.global_inline_policies, handler.inline_policies) :
@@ -92,8 +90,8 @@ resource "aws_lambda_function" "handlers" {
   role             = aws_iam_role.handlers[each.key].arn
   filename         = data.packager_bundle.handlers[each.key].artifact_path
   source_code_hash = data.packager_bundle.handlers[each.key].base64sha256
-  runtime          = local.is_rust[each.key] ? "provided.al2023" : var.runtime
-  handler          = local.is_rust[each.key] ? "bootstrap" : "index.handler"
+  runtime          = data.packager_bundle.handlers[each.key].target_runtime
+  handler          = data.packager_bundle.handlers[each.key].resolved_handler
   memory_size      = 128
   timeout          = coalesce(each.value.timeout, var.timeout)
   tags             = local.deployment_tags

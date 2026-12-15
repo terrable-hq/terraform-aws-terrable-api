@@ -27,17 +27,17 @@ provider "registry.terraform.io/hashicorp/aws" {
 }
 
 provider "registry.terraform.io/terrable-hq/packager" {
-  version     = "0.2.0"
-  constraints = ">= 0.2.0, < 0.4.0"
+  version     = "0.4.0"
+  constraints = "~> 0.4.0"
   hashes = [
-    "h1:A0MiX1uup0GSJDCUd0IkDbg/QUawieDut1Gm5oFTkwY=",
-    "h1:LIMz7AFqjITYLMUMwI+Bpmhu7QRSJh0maVK2AFn4ylM=",
-    "zh:0122a309170bd129485c619ce9c2281bdbc74c2343280deadaa69031a3192ab1",
-    "zh:3b3a857076efaaf7b8830d46b1c3787fb9905e66201db51fba73d73eb1bc5ed1",
-    "zh:5a44158944b8bdcaf581b188448dce85ee8c46f8c5a6d5e8de87de56126ef181",
-    "zh:66fa7c07ae376e0783af18f5607d2614a79e7a9081d4b3466fa53fb19b15785d",
-    "zh:6c9bb6a6a45b3dc95c6f0bad9431fa5f4cb61c6f7b1c854e18795fdac0683d66",
-    "zh:77536653cf060758a081e79419b81ad58092ecdfcc11935fda918c82a3353e90",
+    "h1:TR/8MH6Lmej/NUJpwY0Xkfy8xGd81UOx+iboWvQ+G9c=",
+    "h1:VHjE/VmHZCaoezZMulC8awmVvkYd14JKZePOiPBn500=",
+    "zh:31eac4a56b5076466636a636dc16d0e5a728a9c742e459b7d422a3662ef6ad38",
+    "zh:58146095d3ed1ff395dd08e22a06398524319c459f67073cd3e5be728cc9e00e",
+    "zh:6b069999f771fa9ecd6f4f6b4de76f3c27311fd3970890bf579d7aef37aedcfb",
+    "zh:bbc22274e3ba58c2d9da220fe765810adea46c8ec3a8a6d61db1def3f12dc4d5",
+    "zh:c7c003808d3560eacfb6b8b389c851d0b72a720b91a6315b0a1f885a01482b57",
+    "zh:f1d883529bb293db45373744ab07a325c2ca67732a01338d7968f1b5641c659c",
     "zh:f809ab383cca0a5f83072981c64208cbd7fa67e986a86ee02dd2c82333221e32",
   ]
 }
