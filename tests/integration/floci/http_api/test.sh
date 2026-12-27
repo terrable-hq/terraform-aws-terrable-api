@@ -112,10 +112,7 @@ test_http_api() {
   assert_http_lambda Threads nodejs22.x index.handler
   verify_http_routing
   record_phase control_plane
-  # Floci 1.7.0 selects ANY before an explicit method on the same templated
-  # path. Keep the native assertion in HTTP Routing/Method Precedence for AWS;
-  # the independent checks above still verify both deployed route bindings.
-  run_bruno "HTTP Routing/Core" "" routing
+  run_bruno "HTTP Routing" "" routing
   record_phase routing_http
   test_api_source_update "${updated_message:-}" "${message_path:-}"
   run_terraform plan -detailed-exitcode -input=false -no-color

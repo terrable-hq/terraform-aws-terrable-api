@@ -32,13 +32,6 @@ variable "updated" {
   default = false
 }
 
-# Floci 1.7.0 ignores UpdateResource patches. The native AWS fixture exercises
-# parameter renames while this fixture still proves actual path removal/addition.
-variable "rename_parameters" {
-  type    = bool
-  default = false
-}
-
 module "subject" {
   source                      = "../../../.."
   api_name                    = "terrable-floci-rest-paths"
@@ -103,8 +96,8 @@ module "subject" {
       source                = "./Routing.ts"
       environment_variables = { ROUTE_HANDLER = "rename" }
       http = {
-        GET  = var.updated && var.rename_parameters ? "/rename/{new}" : "/rename/{old}"
-        POST = var.updated && var.rename_parameters ? "/rename/{new}/child" : "/rename/{old}/child"
+        GET  = var.updated ? "/rename/{new}" : "/rename/{old}"
+        POST = var.updated ? "/rename/{new}/child" : "/rename/{old}/child"
       }
     }
   }

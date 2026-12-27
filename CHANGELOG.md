@@ -2,6 +2,9 @@
 
 ## 15/12/2026
 
+- Update the local and CI emulator to Floci 2.7.0. Verify HTTP method precedence, REST parameter renames, greedy paths and preflight headers, and destroy CORS and authorizer resources directly through Terraform.
+- Require clean plans after REST and authorizer updates, verify SQS mapping ARNs, and confirm the function name and duration behind each HTTP 500 timeout response.
+- Clean up each run's Lambda code volumes and leave retained deployments untouched if a Docker network name is already taken.
 - Select a runtime per handler or Lambda authorizer, with source-based defaults for Node.js, Go, Rust, Python, Ruby, Java and .NET. Package Python and Ruby helpers or assets with `include`.
 - Require Packager 0.4.x for Node.js and Rust. Existing source paths still work, and handlers and Lambda authorizers can select named exports with `>>`. Update older provider pins and Node 20 runtimes before upgrading.
 - Run the same Floci deployment, configuration, HTTP, source-update and teardown checks for all seven languages in CI and locally. Compiled handlers build in containers, including .NET 10 and Java 21.

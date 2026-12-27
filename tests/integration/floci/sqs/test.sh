@@ -33,7 +33,17 @@ test_sqs() {
     mapping_id="$(sqs_output "$key" event_source_mapping_id)"
     queue_arn="$(sqs_output "$key" queue_arn)"
     observed="$(sqs_aws lambda get-event-source-mapping --uuid "$mapping_id" --output json)"
-    python3 -c 'import json,sys; m=json.load(sys.stdin); assert m["EventSourceArn"]==sys.argv[1]; assert m["FunctionArn"]==sys.argv[2]; assert m["BatchSize"]==int(sys.argv[3])' "$queue_arn" "$function_arn" "$([[ "$key" == orders ]] && echo 10 || echo 1)" <<< "$observed"
+    python3 -c '
+import json, sys
+mapping = json.load(sys.stdin)
+queue, function, batch, uuid, arn = sys.argv[1:]
+assert mapping["EventSourceArn"] == queue
+assert mapping["FunctionArn"] == function
+assert mapping["BatchSize"] == int(batch)
+assert mapping["UUID"] == uuid
+assert mapping["EventSourceMappingArn"] == arn and arn.endswith(":event-source-mapping:" + uuid)
+' "$queue_arn" "$function_arn" "$([[ "$key" == orders ]] && echo 10 || echo 1)" \
+      "$mapping_id" "$(sqs_output "$key" event_source_mapping_arn)" <<< "$observed"
   done
   observed="$(sqs_aws iam get-role-policy --role-name "$role_name" --policy-name sqs --query PolicyDocument --output json)"
   python3 -c 'import json,sys; s=json.load(sys.stdin)["Statement"]; assert len(s)==1; assert set(s[0]["Action"])=={"sqs:ReceiveMessage","sqs:DeleteMessage","sqs:GetQueueAttributes"}; assert set(s[0]["Resource"])==set(sys.argv[1:])' "$(sqs_output orders queue_arn)" "$(sqs_output refunds queue_arn)" "$(sqs_output ordered queue_arn)" <<< "$observed"

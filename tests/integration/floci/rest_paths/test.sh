@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 configure_rest_paths() {
   fixture_test=test_rest_paths
-  fixture_prepare_destroy=prepare_rest_paths_destroy
 }
 
 rest_paths_node() {
@@ -36,58 +35,29 @@ verify_rest_paths() {
   rest_paths_node check-routing.mjs verify /state "$phase" "$terrable_api_id"
 }
 
-forget_rest_cors_responses() {
-  local removed_path="${1:-}" resources resource
-  local addresses=()
-  resources="$(run_terraform state list)" || return 1
-  while IFS= read -r resource; do
-    case "$resource" in
-      module.subject.aws_api_gateway_integration_response.*cors_preflight*|module.subject.aws_api_gateway_method_response.*cors_preflight*)
-        if [[ -z "$removed_path" || "$resource" == *"$removed_path"* ]]; then addresses+=("$resource"); fi
-        ;;
-    esac
-  done <<< "$resources"
-  if [[ ${#addresses[@]} -gt 0 ]]; then
-    run_terraform state rm -backup=/state/rest-paths-cors-teardown.backup "${addresses[@]}"
-  fi
-}
-
-prepare_rest_paths_destroy() {
-  # Floci 1.7.0 cannot delete response children. Parent resource/API deletion
-  # removes them; retain all other state and use ordinary Terraform destruction.
-  forget_rest_cors_responses
-}
-
 test_rest_paths() {
   assert_rest_api terrable-floci-rest-paths REGIONAL
   verify_rest_paths initial
   record_phase rest_paths_control_plane
-  # Floci injects a synthetic proxy parameter and fails to extract greedy
-  # values. Core still asserts named values and selected resources/handlers;
-  # exact counts and greedy values remain in native Parameter Shape requests.
-  run_bruno "REST Routing/Core" 404 routing
-  run_bruno "REST Routing/Unsupported Method" 405 unsupported-method
-  run_bruno "REST Routing/Initial" 404 initial
+  run_rest_requests Initial
   record_phase rest_paths_http
 
-  # Forget only Floci's undeletable children belonging to the removed path.
-  # Actual resource removal is still verified through AWS CLI/HTTP. Renamed
-  # resources retain their IDs and CORS response children.
-  forget_rest_cors_responses '/threads/{}/obsolete'
   terrable_environment_args=(--env TF_VAR_updated=true)
-  # The initial CLI/HTTP checks establish this disposable fixture's state.
-  # Floci loses CORS maps on read and lacks UpdateMethodResponse; avoid a
-  # refresh-induced repair while applying the actual route change. The final
-  # plan below refreshes everything and rejects unrecognized drift.
-  run_terraform apply -refresh=false -auto-approve -input=false -no-color
+  run_terraform apply -auto-approve -input=false -no-color
   verify_rest_paths updated
-  run_bruno "REST Routing/Core" 404 updated-routing
-  run_bruno "REST Routing/Unsupported Method" 405 updated-unsupported-method
-  run_bruno "REST Routing/Updated" 404 updated
+  run_rest_requests Updated
   record_phase rest_paths_update
 
-  run_terraform plan -input=false -no-color -out=/state/rest-paths.tfplan
-  run_terraform show -json /state/rest-paths.tfplan > "$terrable_state_dir/rest-paths-plan.json"
-  rest_paths_node check-plan.mjs /state/rest-paths-plan.json
+  run_terraform plan -detailed-exitcode -input=false -no-color
   record_phase rest_paths_drift_check
+}
+
+run_rest_requests() {
+  local phase="$1" folder
+  for folder in Core "$phase" 'CORS Headers' 'Unsupported Method' 'Parameter Shape/Core' "Parameter Shape/$phase"; do
+    run_bruno "REST Routing/$folder" 403 "$phase/$folder"
+  done
+  if [[ "$phase" == Updated ]]; then
+    run_bruno "REST Routing/Parameter Names" 403 "$phase/Parameter Names"
+  fi
 }
