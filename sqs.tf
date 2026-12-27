@@ -11,6 +11,17 @@ locals {
     }
   ]...)
 
+  sqs_dead_letter_names = {
+    for key, trigger in local.sqs_triggers : key => (
+      trigger.fifo_queue ? "${trimsuffix(trigger.queue_name, ".fifo")}-dlq.fifo" : "${trigger.queue_name}-dlq"
+    ) if trigger.manage_dead_letter_queue
+  }
+  sqs_managed_names = concat(
+    [for trigger in values(local.sqs_triggers) : trigger.queue_name if trigger.managed],
+    values(local.sqs_dead_letter_names)
+  )
+  sqs_name_uses = { for name in local.sqs_managed_names : name => name... }
+
   sqs_queue_arns = {
     for name, trigger in local.sqs_triggers : name => (
       trigger.managed ? aws_sqs_queue.triggers[name].arn : trigger.queue_arn
@@ -31,6 +42,13 @@ locals {
 
 resource "aws_sqs_queue" "triggers" {
   for_each = { for name, trigger in local.sqs_triggers : name => trigger if trigger.managed }
+
+  lifecycle {
+    precondition {
+      condition     = length(local.sqs_name_uses[each.value.queue_name]) == 1
+      error_message = "handlers.${each.value.handler}.sqs.${each.value.input_name} uses '${each.value.queue_name}', which conflicts with another managed queue or automatic dead-letter queue. Rename the input or specify a unique name."
+    }
+  }
 
   name                        = each.value.queue_name
   fifo_queue                  = each.value.fifo_queue
@@ -91,7 +109,7 @@ resource "aws_sqs_queue" "dead_letters" {
     if trigger.manage_dead_letter_queue
   }
 
-  name                        = each.value.fifo_queue ? "${trimsuffix(each.value.queue_name, ".fifo")}-dlq.fifo" : "${each.value.queue_name}-dlq"
+  name                        = local.sqs_dead_letter_names[each.key]
   fifo_queue                  = each.value.fifo_queue
   content_based_deduplication = each.value.fifo_queue ? each.value.content_based_deduplication : null
   deduplication_scope         = each.value.fifo_queue ? each.value.deduplication_scope : null

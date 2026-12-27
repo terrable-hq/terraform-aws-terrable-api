@@ -46,6 +46,14 @@ jobs:
           - handler-timeouts
           - schedules
           - sqs
+          - sqs-failures
+          - node-sqs
+          - rust-sqs
+          - go-sqs
+          - python-sqs
+          - ruby-sqs
+          - java-sqs
+          - dotnet-sqs
           - iam-policies
           - authorizers-v1
           - authorizers-v2
@@ -64,13 +72,17 @@ jobs:
           path: .terrable/provider-cache
           key: integration-providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.terraform-version', '.terraform.lock.hcl', 'tests/integration/floci/*/.terraform.lock.hcl') }}
 
+      - name: Verify batch retry checks against known delivery histories
+        if: matrix.scenario == 'sqs-failures'
+        run: python3 tests/integration/floci/sqs_failures/test_batches.py
+
       # Keep each deploy, control-plane/HTTP verification and destroy together.
       - name: Run deployed API lifecycle
         env:
           TERRABLE_TEST_SCENARIO: ${{ matrix.scenario }}
         run: ./scripts/test-floci.sh "$TERRABLE_TEST_SCENARIO"
 
-      - name: Preserve HTTP reports
+      - name: Preserve deployment reports and timings
         if: always()
         uses: actions/upload-artifact@v4
         with:

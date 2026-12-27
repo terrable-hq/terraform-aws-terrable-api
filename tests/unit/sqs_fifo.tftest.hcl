@@ -14,7 +14,7 @@ variables {
 run "managed_fifo_queue_and_dlq" {
   command = apply
   variables {
-    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { managed = true, fifo_queue = true, content_based_deduplication = true, max_receive_count = 4 } } } }
+    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { fifo_queue = true, content_based_deduplication = true, max_receive_count = 4 } } } }
   }
   assert {
     condition = (
@@ -100,14 +100,14 @@ run "rejects_standard_deduplication" {
 run "rejects_existing_fifo_creation_flag" {
   command = plan
   variables {
-    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs.fifo", fifo_queue = true } } } }
+    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { managed = false, queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs.fifo", fifo_queue = true } } } }
   }
   expect_failures = [var.handlers]
 }
 run "rejects_existing_fifo_deduplication" {
   command = plan
   variables {
-    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs.fifo", content_based_deduplication = true } } } }
+    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { managed = false, queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs.fifo", content_based_deduplication = true } } } }
   }
   expect_failures = [var.handlers]
 }
@@ -174,4 +174,20 @@ run "accepts_maximum_fifo_dlq_name" {
     condition     = length(aws_sqs_queue.dead_letters[jsonencode(["Worker", "Jobs"])].name) == 80
     error_message = "FIFO queue names must allow exactly 80 characters including suffixes."
   }
+}
+
+run "rejects_explicit_fifo_name_colliding_with_generated_dlq" {
+  command = plan
+  variables {
+    handlers = {
+      Worker = {
+        source = "./worker.ts"
+        sqs = {
+          orders = { managed = true, name = "orders.fifo", fifo_queue = true, max_receive_count = 3 }
+          other  = { managed = true, name = "orders-dlq.fifo", fifo_queue = true }
+        }
+      }
+    }
+  }
+  expect_failures = [aws_sqs_queue.triggers]
 }

@@ -227,14 +227,20 @@ variable "handlers" {
   }
   validation {
     condition = try(alltrue(flatten([for handler_name, handler in var.handlers : [for input_name, input in try(handler.sqs, {}) :
-      coalesce(try(input.managed, null), false) ? try(input.queue_arn, null) == null : (
-        try(input.queue_arn, null) != null && try(input.name, null) == null && try(input.visibility_timeout_seconds, null) == null &&
+      coalesce(try(input.managed, null), true) ? !contains(keys(input), "queue_arn") : try(input.queue_arn, null) != null
+    ]])), false)
+    error_message = "To create a queue, use orders = {} or set managed = true and omit queue_arn. To use an existing queue, set managed = false and supply queue_arn."
+  }
+  validation {
+    condition = try(alltrue(flatten([for handler in values(var.handlers) : [for input in values(try(handler.sqs, {})) :
+      coalesce(try(input.managed, null), true) || (
+        try(input.name, null) == null && try(input.visibility_timeout_seconds, null) == null &&
         try(input.dead_letter_queue_arn, null) == null && try(input.max_receive_count, null) == null &&
         try(input.fifo_queue, null) == null && try(input.content_based_deduplication, null) == null &&
         try(input.deduplication_scope, null) == null && try(input.fifo_throughput_limit, null) == null
       )
     ]])), false)
-    error_message = "SQS inputs default to managed = false and require queue_arn. Set managed = true to create a queue without queue_arn. Queue name, FIFO, deduplication, visibility and redrive settings are only valid for managed queues."
+    error_message = "With managed = false, configure the queue name, FIFO settings, deduplication, visibility and redrive on the existing queue itself."
   }
   validation {
     condition = try(alltrue(flatten([for handler in values(var.handlers) : [for input in values(try(handler.sqs, {})) :
@@ -263,7 +269,7 @@ variable "handlers" {
     error_message = "SQS batch_size must be an integer from 1-10000 and batching window from 0-300; batches above 10 require a window of at least 1. FIFO requires batches at most 10 and no window. maximum_concurrency must be an integer from 2-1000."
   }
   validation {
-    condition = try(alltrue(flatten([for handler_name, handler in var.handlers : [for input_name, input in try(handler.sqs, {}) : !coalesce(try(input.managed, null), false) ? true : (
+    condition = try(alltrue(flatten([for handler_name, handler in var.handlers : [for input_name, input in try(handler.sqs, {}) : !coalesce(try(input.managed, null), true) ? true : (
       can(regex(
         coalesce(try(input.fifo_queue, null), false) ? "^[A-Za-z0-9_-]{1,75}\\.fifo$" : "^[A-Za-z0-9_-]{1,80}$",
         coalesce(try(input.name, null), "${var.api_name}-${handler_name}-${input_name}${coalesce(try(input.fifo_queue, null), false) ? ".fifo" : ""}")

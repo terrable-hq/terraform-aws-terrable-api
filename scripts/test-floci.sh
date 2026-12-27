@@ -5,7 +5,7 @@ set -euo pipefail
 terrable_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ $# -gt 1 ]]; then
-  echo "Usage: $0 [all|http-api|rust-http-api|go-http-api|python-http-api|ruby-http-api|java-http-api|dotnet-http-api|rest-api-regional|rest-api-edge|rest-api-cors|rest-api-paths|handler-timeouts|schedules|sqs|iam-policies|authorizers-v1|authorizers-v2]" >&2
+  echo "Usage: $0 [all|http-api|rust-http-api|go-http-api|python-http-api|ruby-http-api|java-http-api|dotnet-http-api|rest-api-regional|rest-api-edge|rest-api-cors|rest-api-paths|handler-timeouts|schedules|sqs|sqs-failures|{node,rust,go,python,ruby,java,dotnet}-sqs|iam-policies|authorizers-v1|authorizers-v2]" >&2
   exit 2
 fi
 terrable_scenario="${1:-all}"
@@ -22,6 +22,10 @@ case "$terrable_scenario" in
     bash "$0" rest-api-cors
     bash "$0" rest-api-paths
     bash "$0" sqs
+    bash "$0" sqs-failures
+    for language in node rust go python ruby java dotnet; do
+      bash "$0" "$language-sqs"
+    done
     bash "$0" handler-timeouts
     bash "$0" schedules
     bash "$0" iam-policies
@@ -37,6 +41,11 @@ case "$terrable_scenario" in
   rest-api-edge) terrable_fixture=api_gateway; terrable_configure=configure_edge_api ;;
   rest-api-cors) terrable_fixture=api_gateway; terrable_configure=configure_rest_cors ;;
   rest-api-paths) terrable_fixture=rest_paths; terrable_configure=configure_rest_paths ;;
+  node-sqs|rust-sqs|go-sqs|python-sqs|ruby-sqs|java-sqs|dotnet-sqs)
+    terrable_fixture=workers
+    terrable_configure=configure_worker
+    ;;
+  sqs-failures) terrable_fixture=sqs_failures; terrable_configure=configure_sqs_failures ;;
   sqs) terrable_fixture=sqs; terrable_configure=configure_sqs ;;
   handler-timeouts) terrable_fixture=handler_timeouts; terrable_configure=configure_timeouts ;;
   schedules) terrable_fixture=schedules; terrable_configure=configure_schedules ;;
