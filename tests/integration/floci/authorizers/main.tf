@@ -48,7 +48,12 @@ module "subject" {
       var.use_v1 ? {} : { client_ids = ["web"] }
     ) }
     Request = { lambda = { source = "${path.module}/Auth.ts" } }
-    Staff   = { lambda = { source = "${path.module}/Auth.ts", environment_variables = { ALLOWED_TOKEN = "staff" } } }
+    Staff = { lambda = {
+      source                = "${path.module}/staff.py >> staff.authorize"
+      runtime               = "python3.13"
+      include               = ["staff_token.py"]
+      environment_variables = { ALLOWED_TOKEN = "staff" }
+    } }
     Policy = { lambda = merge(
       { source = "${path.module}/Auth.ts", environment_variables = { POLICY_RESPONSE = "true" } },
       var.use_v1 ? { type = "TOKEN" } : { payload_format_version = "1.0" }

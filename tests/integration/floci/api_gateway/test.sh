@@ -37,7 +37,8 @@ prepare_cors_sources() {
 test_api_source_update() {
   run_bruno "API Requests" bundled
   record_phase initial_http
-  cp "$terrable_root/tests/integration/floci/api_gateway/updated-message.ts" "$terrable_state_dir/src/message.ts"
+  local update="${1:-$terrable_root/tests/integration/floci/api_gateway/updated-message.ts}"
+  cp "$update" "$terrable_state_dir/src/${2:-message.ts}"
   run_terraform apply -auto-approve -input=false -no-color
   record_phase source_update
   run_bruno "API Requests" updated

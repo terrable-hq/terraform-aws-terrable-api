@@ -49,6 +49,7 @@ module "subject" {
       source  = "/state/src/Slow.ts"
       http    = { GET = "/" }
       timeout = 2
+      runtime = "nodejs22.x"
     }
     Global = {
       source = "/state/src/Slow.ts"

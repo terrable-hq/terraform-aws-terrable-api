@@ -28,16 +28,18 @@ mock_provider "packager" {}
 override_data {
   target = data.packager_bundle.handlers["Echo"]
   values = {
-    artifact_path = "/build/echo.zip"
-    base64sha256  = "echo-artifact-hash"
+    resolved_handler = "index.handler"
+    artifact_path    = "/build/echo.zip"
+    base64sha256     = "echo-artifact-hash"
   }
 }
 
 override_data {
   target = data.packager_bundle.handlers["Other"]
   values = {
-    artifact_path = "/build/other.zip"
-    base64sha256  = "other-artifact-hash"
+    resolved_handler = "index.handler"
+    artifact_path    = "/build/other.zip"
+    base64sha256     = "other-artifact-hash"
   }
 }
 
@@ -96,7 +98,8 @@ run "bundles_and_deploys_v2_handlers_with_the_existing_lambda_contract" {
     condition = alltrue([
       for name, handler in var.handlers :
       try(
-        data.packager_bundle.handlers[name].entrypoint == handler.source &&
+        data.packager_bundle.handlers[name].handler == handler.source &&
+        data.packager_bundle.handlers[name].target_runtime == "nodejs24.x" &&
         data.packager_bundle.handlers[name].working_directory == path.root &&
         data.packager_bundle.handlers[name].output_directory == ".terrable/build" &&
         aws_lambda_function.handlers[name].filename == data.packager_bundle.handlers[name].artifact_path &&
@@ -220,6 +223,11 @@ run "keeps_v1_free_of_v2_route_resources" {
 run "selects_rust_bootstrap_alongside_a_custom_node_runtime" {
   command = apply
 
+  override_data {
+    target = data.packager_bundle.handlers["MailboxMessages"]
+    values = { resolved_handler = "bootstrap" }
+  }
+
   variables {
     runtime = "nodejs22.x"
     handlers = {
@@ -236,7 +244,8 @@ run "selects_rust_bootstrap_alongside_a_custom_node_runtime" {
 
   assert {
     condition = (
-      data.packager_bundle.handlers["MailboxMessages"].entrypoint == "./api/src/bin/mailbox-messages.rs" &&
+      data.packager_bundle.handlers["MailboxMessages"].handler == "./api/src/bin/mailbox-messages.rs" &&
+      data.packager_bundle.handlers["MailboxMessages"].target_runtime == "provided.al2023" &&
       aws_lambda_function.handlers["MailboxMessages"].filename == data.packager_bundle.handlers["MailboxMessages"].artifact_path &&
       aws_lambda_function.handlers["MailboxMessages"].source_code_hash == data.packager_bundle.handlers["MailboxMessages"].base64sha256 &&
       aws_lambda_function.handlers["MailboxMessages"].runtime == "provided.al2023" &&
@@ -248,6 +257,7 @@ run "selects_rust_bootstrap_alongside_a_custom_node_runtime" {
 
   assert {
     condition = (
+      data.packager_bundle.handlers["Echo"].target_runtime == "nodejs22.x" &&
       aws_lambda_function.handlers["Echo"].runtime == "nodejs22.x" &&
       aws_lambda_function.handlers["Echo"].handler == "index.handler"
     )

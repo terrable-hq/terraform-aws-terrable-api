@@ -3,6 +3,8 @@ locals {
   handlers = {
     for name in try(keys(var.handlers), []) : name => {
       source                = try(tostring(var.handlers[name].source), "")
+      runtime               = try(tostring(var.handlers[name].runtime), null)
+      include               = try(toset(var.handlers[name].include), null)
       timeout               = try(tonumber(var.handlers[name].timeout), null)
       policies              = try(coalesce(tomap(var.handlers[name].policies), {}), {})
       inline_policies       = try(coalesce(tomap(var.handlers[name].inline_policies), {}), {})

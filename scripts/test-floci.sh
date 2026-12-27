@@ -5,7 +5,7 @@ set -euo pipefail
 terrable_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ $# -gt 1 ]]; then
-  echo "Usage: $0 [all|http-api|rest-api-regional|rest-api-edge|rest-api-cors|rest-api-paths|handler-timeouts|schedules|sqs|iam-policies|authorizers-v1|authorizers-v2]" >&2
+  echo "Usage: $0 [all|http-api|rust-http-api|go-http-api|python-http-api|ruby-http-api|java-http-api|dotnet-http-api|rest-api-regional|rest-api-edge|rest-api-cors|rest-api-paths|handler-timeouts|schedules|sqs|iam-policies|authorizers-v1|authorizers-v2]" >&2
   exit 2
 fi
 terrable_scenario="${1:-all}"
@@ -14,6 +14,9 @@ case "$terrable_scenario" in
     # Local default retains all coverage. CI runs these in isolated matrix jobs.
     # Sequential local execution also permits one optional provider cache.
     bash "$0" http-api
+    for language in rust go python ruby java dotnet; do
+      bash "$0" "$language-http-api"
+    done
     bash "$0" rest-api-regional
     bash "$0" rest-api-edge
     bash "$0" rest-api-cors
@@ -24,6 +27,10 @@ case "$terrable_scenario" in
     bash "$0" iam-policies
     bash "$0" authorizers-v1
     exec bash "$0" authorizers-v2
+    ;;
+  rust-http-api|go-http-api|python-http-api|ruby-http-api|java-http-api|dotnet-http-api)
+    terrable_fixture=http_api
+    terrable_configure=configure_runtime_api
     ;;
   http-api) terrable_fixture=http_api; terrable_configure=configure_http_api ;;
   rest-api-regional) terrable_fixture=api_gateway; terrable_configure=configure_regional_api ;;
@@ -130,6 +137,8 @@ else
 fi
 
 terrable_state_dir="$(mktemp -d "$terrable_temp_base/terrable-floci.XXXXXX")"
+# Source staging can fail before the emulator cleanup handler is installed.
+trap 'rm -r -- "$terrable_state_dir"' EXIT
 terrable_state_volume="$terrable_state_dir:/state"
 terrable_identity_args=()
 terrable_floci_security_args=()
@@ -301,6 +310,8 @@ fi
 record_phase emulator_start
 run_terraform init -input=false -lockfile=readonly
 record_phase provider_init
+# Keep readiness and provider installation independent of language toolchains.
+terrable_terraform_image="${terrable_build_image:-$terrable_terraform_image}"
 
 terrable_may_have_state=true
 

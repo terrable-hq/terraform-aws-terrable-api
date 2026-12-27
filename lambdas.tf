@@ -2,7 +2,9 @@ data "packager_bundle" "handlers" {
   for_each = local.functions
 
   name              = each.value.function_name
-  entrypoint        = each.value.source
+  handler           = each.value.source
+  target_runtime    = coalesce(each.value.runtime, lookup(local.runtime_defaults, local.source_extensions[each.key], var.runtime))
+  include           = each.value.include
   working_directory = path.root
   output_directory  = var.build_directory
 }
@@ -57,8 +59,20 @@ resource "aws_iam_role_policy_attachments_exclusive" "application" {
 }
 
 locals {
-  # Packager 0.2.0 remains usable for Node-only deployments and has no runtime outputs.
-  is_rust = { for name, fn in local.functions : name => endswith(fn.source, ".rs") }
+  # Packager validates the selected runtime and resolves the full handler name.
+  # Ignore the optional >> selector when choosing a default from the source.
+  source_extensions = {
+    for name, fn in local.functions : name => reverse(split(".", trimspace(split(">>", fn.source)[0])))[0]
+  }
+  runtime_defaults = {
+    rs     = "provided.al2023"
+    go     = "provided.al2023"
+    py     = "python3.13"
+    rb     = "ruby3.4"
+    java   = "java21"
+    cs     = "dotnet10"
+    csproj = "dotnet10"
+  }
 
   handler_inline_policies = merge([
     for handler_name, handler in local.functions : {
@@ -92,8 +106,8 @@ resource "aws_lambda_function" "handlers" {
   role             = aws_iam_role.handlers[each.key].arn
   filename         = data.packager_bundle.handlers[each.key].artifact_path
   source_code_hash = data.packager_bundle.handlers[each.key].base64sha256
-  runtime          = local.is_rust[each.key] ? "provided.al2023" : var.runtime
-  handler          = local.is_rust[each.key] ? "bootstrap" : "index.handler"
+  runtime          = data.packager_bundle.handlers[each.key].target_runtime
+  handler          = data.packager_bundle.handlers[each.key].resolved_handler
   memory_size      = 128
   timeout          = coalesce(each.value.timeout, var.timeout)
   tags             = local.deployment_tags

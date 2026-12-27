@@ -31,7 +31,24 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        scenario: [http-api, rest-api-regional, rest-api-edge, rest-api-cors, rest-api-paths, handler-timeouts, schedules, sqs, iam-policies, authorizers-v1, authorizers-v2]
+        scenario:
+          - http-api
+          - rust-http-api
+          - go-http-api
+          - python-http-api
+          - ruby-http-api
+          - java-http-api
+          - dotnet-http-api
+          - rest-api-regional
+          - rest-api-edge
+          - rest-api-cors
+          - rest-api-paths
+          - handler-timeouts
+          - schedules
+          - sqs
+          - iam-policies
+          - authorizers-v1
+          - authorizers-v2
     env:
       TERRABLE_PROVIDER_CACHE_DIR: ${{ github.workspace }}/.terrable/provider-cache
 

@@ -32,10 +32,22 @@ provider "aws" {
   }
 }
 
+variable "root_source" {
+  type    = string
+  default = "/state/src/Echo.ts >> index.echo"
+}
+
+variable "root_include" {
+  type    = set(string)
+  default = null
+}
+
 module "subject" {
   source = "../../../.."
 
-  api_name = "terrable-floci-test"
+  api_name           = "terrable-floci-test"
+  runtime            = "nodejs22.x"
+  log_retention_days = 7
 
   cors = {
     allow_origins     = ["https://app.example"]
@@ -52,7 +64,9 @@ module "subject" {
   build_directory = "/state/build"
   handlers = {
     TestHandler = {
-      source = "/state/src/Echo.ts"
+      source  = var.root_source
+      include = var.root_include
+      timeout = 30
       # Floci retains an empty environment block after code updates. A real
       # value keeps the source-update and strict no-drift checks meaningful.
       environment_variables = { ROUTE_HANDLER = "root" }

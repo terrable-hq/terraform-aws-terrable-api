@@ -5,7 +5,7 @@ type Event = {
   body: string | null;
 };
 
-export async function handler(event: Event) {
+export async function echo(event: Event) {
   return {
     statusCode: 200,
     headers: { "content-type": "text/plain" },

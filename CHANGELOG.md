@@ -1,5 +1,11 @@
 # Changelog
 
+## 15/12/2026
+
+- Select a runtime per handler or Lambda authorizer, with source-based defaults for Node.js, Go, Rust, Python, Ruby, Java and .NET. Package Python and Ruby helpers or assets with `include`.
+- Require Packager 0.4.x for Node.js and Rust. Existing source paths still work, and handlers and Lambda authorizers can select named exports with `>>`. Update older provider pins and Node 20 runtimes before upgrading.
+- Run the same Floci deployment, configuration, HTTP, source-update and teardown checks for all seven languages in CI and locally. Compiled handlers build in containers, including .NET 10 and Java 21.
+
 ## 13/12/2026
 
 - Accept Rust Cargo binary sources alongside JavaScript and TypeScript handlers. Each `.rs` function uses `provided.al2023` and `bootstrap`, while Node.js handlers retain the configured runtime.

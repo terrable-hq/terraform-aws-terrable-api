@@ -26,16 +26,18 @@ mock_provider "packager" {}
 override_data {
   target = data.packager_bundle.handlers["Echo"]
   values = {
-    artifact_path = "/build/echo.zip"
-    base64sha256  = "echo-artifact-hash"
+    resolved_handler = "index.handler"
+    artifact_path    = "/build/echo.zip"
+    base64sha256     = "echo-artifact-hash"
   }
 }
 
 override_data {
   target = data.packager_bundle.handlers["Other"]
   values = {
-    artifact_path = "/build/other.zip"
-    base64sha256  = "other-artifact-hash"
+    resolved_handler = "index.handler"
+    artifact_path    = "/build/other.zip"
+    base64sha256     = "other-artifact-hash"
   }
 }
 
@@ -80,7 +82,8 @@ run "bundles_each_handler_once_and_deploys_its_artifact" {
     condition = alltrue([
       for name, handler in var.handlers :
       data.packager_bundle.handlers[name].name == "${var.api_name}-${name}" &&
-      data.packager_bundle.handlers[name].entrypoint == handler.source &&
+      data.packager_bundle.handlers[name].handler == handler.source &&
+      data.packager_bundle.handlers[name].target_runtime == "nodejs24.x" &&
       data.packager_bundle.handlers[name].working_directory == path.root &&
       data.packager_bundle.handlers[name].output_directory == ".terrable/build" &&
       aws_lambda_function.handlers[name].filename == data.packager_bundle.handlers[name].artifact_path &&
@@ -172,11 +175,11 @@ run "supports_a_writable_custom_build_directory" {
 run "uses_the_caller_selected_lambda_runtime" {
   command = plan
   variables {
-    runtime = "nodejs20.x"
+    runtime = "nodejs22.x"
   }
   assert {
     condition = alltrue([
-      for function in values(aws_lambda_function.handlers) : function.runtime == "nodejs20.x"
+      for function in values(aws_lambda_function.handlers) : function.runtime == "nodejs22.x"
     ])
     error_message = "Every Lambda must use the caller-selected runtime."
   }
@@ -313,4 +316,68 @@ run "does_not_deploy_an_empty_rest_api" {
     )
     error_message = "An empty REST API must not try to deploy without methods or produce an endpoint."
   }
+}
+
+run "uses_the_resolved_export_from_the_bundle" {
+  command = apply
+  variables {
+    handlers = { Orders = { source = "./orders.ts >> index.create" } }
+  }
+  override_data {
+    target = data.packager_bundle.handlers["Orders"]
+    values = { resolved_handler = "index.create" }
+  }
+  assert {
+    condition = (
+      data.packager_bundle.handlers["Orders"].handler == "./orders.ts >> index.create" &&
+      aws_lambda_function.handlers["Orders"].handler == "index.create"
+    )
+    error_message = "Forward the full source selector and deploy the Lambda handler returned by Packager."
+  }
+}
+
+run "selects_runtimes_per_source_and_forwards_includes" {
+  command = apply
+  variables {
+    runtime = "nodejs22.x"
+    handlers = {
+      Health  = { source = "health.ts" }
+      Legacy  = { source = "legacy.js", runtime = "nodejs24.x" }
+      Worker  = { source = "worker.go" }
+      Report  = { source = "report.py >> report.run", runtime = "python3.14", include = ["lib/helper.py", "data.txt"] }
+      Billing = { source = "billing.rb" }
+      Orders  = { source = "Orders.java>>shop.Orders::create" }
+      Api     = { source = "Api.csproj" }
+      Script  = { source = "Script.cs" }
+    }
+  }
+  assert {
+    condition = alltrue([for name, runtime in {
+      Health  = "nodejs22.x", Legacy = "nodejs24.x", Worker = "provided.al2023", Report = "python3.14",
+      Billing = "ruby3.4", Orders = "java21", Api = "dotnet10", Script = "dotnet10"
+      } : data.packager_bundle.handlers[name].target_runtime == runtime &&
+      aws_lambda_function.handlers[name].runtime == runtime
+    ])
+    error_message = "Each build and Lambda must agree on its runtime, including explicit overrides."
+  }
+  assert {
+    condition = (
+      data.packager_bundle.handlers["Report"].include == toset(["lib/helper.py", "data.txt"]) &&
+      data.packager_bundle.handlers["Report"].handler == "report.py >> report.run" &&
+      data.packager_bundle.handlers["Health"].include == null
+    )
+    error_message = "Include files and named exports must stay local to the selected function."
+  }
+}
+
+run "rejects_an_empty_handler_runtime" {
+  command = plan
+  variables { handlers = { Bad = { source = "f.ts", runtime = " " } } }
+  expect_failures = [var.handlers]
+}
+
+run "rejects_non_string_includes" {
+  command = plan
+  variables { handlers = { Bad = { source = "f.py", include = ["lib.py", 7] } } }
+  expect_failures = [var.handlers]
 }

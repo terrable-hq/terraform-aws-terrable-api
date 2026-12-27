@@ -3,8 +3,50 @@
 source "$terrable_root/tests/integration/floci/api_gateway/test.sh"
 
 configure_http_api() {
+  expected_runtime=nodejs22.x
+  expected_handler=index.echo
   fixture_prepare=prepare_http_sources
   fixture_test=test_http_api
+}
+
+configure_runtime_api() {
+  language="${terrable_scenario%-http-api}"
+  project="$terrable_root/tests/integration/floci/http_api/$language"
+  fixture_prepare=prepare_runtime_sources
+  fixture_test=test_http_api
+
+  # Use the same deployed routes and requests for every toolchain.
+  case "$language" in
+    rust)   runtime_case src/main.rs provided.al2023 bootstrap src/message.rs ;;
+    go)     runtime_case main.go provided.al2023 bootstrap message.go update/updated-message.go ;;
+    python) runtime_case echo.py python3.13 echo.handler message.py ;;
+    ruby)   runtime_case echo.rb ruby3.4 echo.handler message.rb ;;
+    java)   runtime_case 'src/main/java/example/Echo.java >> example.Echo::handle' java21 example.Echo::handle src/main/java/example/Message.java ;;
+    dotnet) runtime_case 'Echo.csproj >> Echo::Api.Echo::Handle' dotnet10 Echo::Api.Echo::Handle Message.cs ;;
+  esac
+
+  if [[ "$language" == python || "$language" == ruby ]]; then
+    # Standalone scripts only need the stock Terraform image and their helper.
+    terrable_fixture_args+=(--env "TF_VAR_root_include=[\"$message_path\"]")
+  else
+    terrable_build_image="$("$terrable_engine" build --quiet \
+      --build-arg TERRAFORM_IMAGE="$terrable_terraform_image" "$project")"
+    record_phase "${language}_builder"
+  fi
+}
+
+runtime_case() {
+  terrable_fixture_args=(--env "TF_VAR_root_source=./$language/$1")
+  expected_runtime="$2"
+  expected_handler="$3"
+  message_path="$4"
+  updated_message="$project/${5:-updated-message.${message_path##*.}}"
+}
+
+prepare_runtime_sources() {
+  # Keep the writable project below path.root for project discovery (notably Maven).
+  cp -R "$project" "$terrable_state_dir/src"
+  terrable_fixture_args+=(--volume "$terrable_state_dir/src:/workspace/tests/integration/floci/http_api/$language")
 }
 
 prepare_http_sources() {
@@ -28,6 +70,23 @@ verify_http_routing() {
     /workspace/tests/integration/floci/http_api/check-routing.mjs /state "$terrable_api_id"
 }
 
+assert_http_lambda() {
+  local function_name="terrable-floci-test-$1" config runtime handler retention
+  config="$(run_aws lambda get-function-configuration --function-name "$function_name" \
+    --endpoint-url http://floci:4566 --query '[Runtime,Handler]' --output text)"
+  read -r runtime handler <<< "$config"
+  if [[ "$runtime" != "$2" || "$handler" != "$3" ]]; then
+    echo "Unexpected Lambda $function_name: $config, expected $2 $3" >&2
+    return 1
+  fi
+  retention="$(run_aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/$function_name" \
+    --endpoint-url http://floci:4566 --query "logGroups[?logGroupName=='/aws/lambda/$function_name'].retentionInDays" --output text)"
+  if [[ "$retention" != 7 ]]; then
+    echo "Expected 7 days retention for $function_name, got $retention" >&2
+    return 1
+  fi
+}
+
 test_http_api() {
   assert_http_api terrable-floci-test
   terrable_cors_description="$(
@@ -49,6 +108,8 @@ test_http_api() {
     exit 1
   fi
 
+  assert_http_lambda TestHandler "$expected_runtime" "$expected_handler"
+  assert_http_lambda Threads nodejs22.x index.handler
   verify_http_routing
   record_phase control_plane
   # Floci 1.7.0 selects ANY before an explicit method on the same templated
@@ -56,7 +117,7 @@ test_http_api() {
   # the independent checks above still verify both deployed route bindings.
   run_bruno "HTTP Routing/Core" "" routing
   record_phase routing_http
-  test_api_source_update
+  test_api_source_update "${updated_message:-}" "${message_path:-}"
   run_terraform plan -detailed-exitcode -input=false -no-color
   record_phase routing_drift_check
 }

@@ -9,6 +9,13 @@ configure_http_authorizers() {
   fixture_test=test_http_authorizers
 }
 
+verify_staff_lambda() {
+  local config
+  config="$(run_aws lambda get-function-configuration --function-name terrable-floci-authorizers-authorizer-Staff \
+    --endpoint-url http://floci:4566 --query '[Runtime,Handler]' --output text)"
+  [[ "$config" == $'python3.13\tstaff.authorize' ]] || { echo "Unexpected Staff runtime and handler: $config" >&2; return 1; }
+}
+
 verify_http_authorizers() {
   local auth_id description actual expected
   auth_id="$(run_aws apigatewayv2 get-authorizers --api-id "$terrable_api_id" --endpoint-url http://floci:4566 --query 'Items[?Name==`Request`].AuthorizerId | [0]' --output text)"
@@ -64,6 +71,7 @@ update_authorization() {
 test_http_authorizers() {
   assert_http_api terrable-floci-authorizers
   verify_http_authorizers
+  verify_staff_lambda
   record_phase control_plane
   test_authorizer_requests 401
   run_bruno "Authorizers JWT" "" jwt
@@ -75,6 +83,7 @@ test_http_authorizers() {
 test_rest_authorizers() {
   assert_rest_api terrable-floci-authorizers REGIONAL
   verify_rest_authorizers
+  verify_staff_lambda
   record_phase control_plane
   # With caching disabled REST REQUEST evaluates absent headers. The fixture
   # returns a Deny policy (403); HTTP APIs instead prevalidate identity (401).

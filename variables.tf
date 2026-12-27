@@ -204,7 +204,7 @@ variable "global_environment_variables" {
 }
 
 variable "handlers" {
-  description = "JavaScript/TypeScript handlers exporting handler or Rust Cargo binary sources, with optional named SQS inputs and optional shorthand or expanded HTTP routes, handler authorization defaults, optional timeout overrides, and optional environment variables. Sources are relative to the root Terraform configuration."
+  description = "Lambda definitions with root-relative Packager sources and optional >> selectors, runtime, include files, HTTP routes, authorization, SQS inputs, policies, timeout and environment variables."
   # HTTP values are deliberately heterogeneous. Keep omission distinct from null;
   # converting to optional object attributes would erase public overrides.
   type     = any
@@ -294,8 +294,12 @@ variable "handlers" {
   validation {
     condition = can(keys(var.handlers)) && alltrue([
       for name in try(keys(var.handlers), []) : try(
-        length(setsubtract(keys(var.handlers[name]), ["source", "http", "sqs", "timeout", "policies", "inline_policies", "environment_variables", "authorizer", "scopes"])) == 0 &&
+        length(setsubtract(keys(var.handlers[name]), ["source", "runtime", "include", "http", "sqs", "timeout", "policies", "inline_policies", "environment_variables", "authorizer", "scopes"])) == 0 &&
         var.handlers[name].source != null && var.handlers[name].source == tostring(var.handlers[name].source) && trimspace(var.handlers[name].source) != "" &&
+        (try(var.handlers[name].runtime, null) == null ? true : var.handlers[name].runtime == tostring(var.handlers[name].runtime) && trimspace(var.handlers[name].runtime) != "") &&
+        (try(var.handlers[name].include, null) == null ? true : can(toset(var.handlers[name].include)) && alltrue([
+          for file in var.handlers[name].include : file == tostring(file) && trimspace(file) != ""
+        ])) &&
         can(keys(try(var.handlers[name].http, {}))) &&
         (try(var.handlers[name].timeout, null) == null ? true : can(tonumber(var.handlers[name].timeout))) &&
         (try(var.handlers[name].authorizer, null) == null ? true : var.handlers[name].authorizer == tostring(var.handlers[name].authorizer)) &&
@@ -314,7 +318,7 @@ variable "handlers" {
         )]), false
       )
     ])
-    error_message = "Handlers require a source string and may include an HTTP object; only documented handler/route fields and correctly typed settings are accepted."
+    error_message = "Handlers require a source string. Use a non-empty string for runtime, a collection of file paths for include, and only documented handler and route fields."
   }
   validation {
     condition = try(
@@ -397,7 +401,7 @@ variable "handlers" {
 }
 
 variable "runtime" {
-  description = "AWS Lambda runtime identifier for JavaScript and TypeScript. Rust sources use provided.al2023."
+  description = "Default AWS Lambda runtime for JavaScript and TypeScript. Per-function runtime settings override source-based defaults."
   type        = string
   default     = "nodejs24.x"
   nullable    = false
