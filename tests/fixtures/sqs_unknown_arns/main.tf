@@ -16,7 +16,7 @@ module "api" {
           max_receive_count     = 5
           dead_letter_queue_arn = terraform_data.dead_letter_queue.output
         }
-        refunds = { queue_arn = terraform_data.queue.output }
+        refunds = { managed = false, queue_arn = terraform_data.queue.output }
       }
     }
   }

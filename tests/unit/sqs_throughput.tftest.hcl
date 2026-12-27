@@ -96,14 +96,14 @@ run "rejects_standard_throughput" {
 run "rejects_existing_scope" {
   command = plan
   variables {
-    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs.fifo", deduplication_scope = "messageGroup" } } } }
+    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { managed = false, queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs.fifo", deduplication_scope = "messageGroup" } } } }
   }
   expect_failures = [var.handlers]
 }
 run "rejects_existing_throughput" {
   command = plan
   variables {
-    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs.fifo", fifo_throughput_limit = "perQueue" } } } }
+    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { managed = false, queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs.fifo", fifo_throughput_limit = "perQueue" } } } }
   }
   expect_failures = [var.handlers]
 }

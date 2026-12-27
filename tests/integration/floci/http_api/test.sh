@@ -9,44 +9,13 @@ configure_http_api() {
   fixture_test=test_http_api
 }
 
+source "$terrable_root/tests/integration/floci/language.sh"
+
 configure_runtime_api() {
-  language="${terrable_scenario%-http-api}"
-  project="$terrable_root/tests/integration/floci/http_api/$language"
+  local runtime="${terrable_scenario%-http-api}"
+  configure_language "$runtime" "$runtime"
   fixture_prepare=prepare_runtime_sources
   fixture_test=test_http_api
-
-  # Use the same deployed routes and requests for every toolchain.
-  case "$language" in
-    rust)   runtime_case src/main.rs provided.al2023 bootstrap src/message.rs ;;
-    go)     runtime_case main.go provided.al2023 bootstrap message.go update/updated-message.go ;;
-    python) runtime_case echo.py python3.13 echo.handler message.py ;;
-    ruby)   runtime_case echo.rb ruby3.4 echo.handler message.rb ;;
-    java)   runtime_case 'src/main/java/example/Echo.java >> example.Echo::handle' java21 example.Echo::handle src/main/java/example/Message.java ;;
-    dotnet) runtime_case 'Echo.csproj >> Echo::Api.Echo::Handle' dotnet10 Echo::Api.Echo::Handle Message.cs ;;
-  esac
-
-  if [[ "$language" == python || "$language" == ruby ]]; then
-    # Standalone scripts only need the stock Terraform image and their helper.
-    terrable_fixture_args+=(--env "TF_VAR_root_include=[\"$message_path\"]")
-  else
-    terrable_build_image="$("$terrable_engine" build --quiet \
-      --build-arg TERRAFORM_IMAGE="$terrable_terraform_image" "$project")"
-    record_phase "${language}_builder"
-  fi
-}
-
-runtime_case() {
-  terrable_fixture_args=(--env "TF_VAR_root_source=./$language/$1")
-  expected_runtime="$2"
-  expected_handler="$3"
-  message_path="$4"
-  updated_message="$project/${5:-updated-message.${message_path##*.}}"
-}
-
-prepare_runtime_sources() {
-  # Keep the writable project below path.root for project discovery (notably Maven).
-  cp -R "$project" "$terrable_state_dir/src"
-  terrable_fixture_args+=(--volume "$terrable_state_dir/src:/workspace/tests/integration/floci/http_api/$language")
 }
 
 prepare_http_sources() {

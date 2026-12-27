@@ -44,9 +44,35 @@ The handler routing syntax above is supported by both API versions. The Registry
 
 ## SQS handlers
 
-Handlers may omit `http`. Put a named `sqs` input map inside the handler, alongside
-any HTTP routes. One handler can consume multiple queues. The module still creates
-its selected API Gateway API.
+Add a named input to a handler to create a standard queue and connect it to
+the function. Terrable supplies the queue name, event source mapping and
+consumption permissions. No HTTP route is required.
+
+```hcl
+handlers = {
+  Worker = {
+    source = "./src/Worker.ts"
+    sqs    = { orders = {} }
+  }
+}
+```
+
+Use `module.api.sqs.Worker.orders.queue_url` to send messages. The queue name
+defaults to `<api_name>-Worker-orders`. Removing the input or destroying the
+module deletes the managed queue, including any pending messages.
+
+| Goal | Input | Queue lifecycle |
+| --- | --- | --- |
+| Create a standard queue | `orders = {}` | Terrable creates and deletes it |
+| Create a queue with a dead-letter queue | `orders = { max_receive_count = 5 }` | Terrable owns both queues |
+| Connect an existing queue | `refunds = { managed = false, queue_arn = aws_sqs_queue.refunds.arn }` | The caller owns the queue |
+
+`managed` defaults to `true`. Omit `queue_arn` entirely for a new queue.
+For an existing queue, set `managed = false` and supply `queue_arn`. The ARN
+can be unknown until apply. Terrable never adopts a queue by name.
+
+One handler can consume multiple queues and serve HTTP routes. Input names are
+local to the handler. The module still creates the selected API Gateway API.
 
 ```hcl
 handlers = {
@@ -55,12 +81,11 @@ handlers = {
     timeout = 30
     sqs = {
       orders = {
-        managed                   = true
-        max_receive_count         = 5
+        max_receive_count          = 5
         report_batch_item_failures = true
       }
       refunds = {
-        # managed defaults to false: queue_arn is required.
+        managed    = false
         queue_arn  = aws_sqs_queue.refunds.arn
         batch_size = 5
       }
@@ -68,12 +93,6 @@ handlers = {
   }
 }
 ```
-
-`managed` defaults to `false`. Existing inputs require `queue_arn`; they cannot
-set queue creation or redrive options. Set `managed = true` to create a
-queue without `queue_arn`; it is standard unless `fifo_queue = true`. Input names
-such as `orders` are local to their handler; generated standard queue names are
-`<api_name>-<handler>-<input>`.
 
 Managed inputs accept `name`, `fifo_queue`, `content_based_deduplication`,
 `deduplication_scope`, `fifo_throughput_limit`, `visibility_timeout_seconds`,
@@ -88,7 +107,9 @@ DLQ of the same type (standard or FIFO). Supplying only a DLQ ARN uses a receive
 limit of 5. Omitting both settings leaves redrive unconfigured. Omit unused
 `max_receive_count` and `dead_letter_queue_arn` fields rather than setting them to null.
 `max_receive_count` counts SQS receives, not exact function retries. The automatic DLQ suffix limits the source queue name
-to 76 characters; otherwise the limit is 80.
+to 76 characters. Otherwise the limit is 80. Managed queue names must be
+unique across the module, including automatic DLQs. For example, if `orders`
+creates a DLQ, give a separate `orders-dlq` input a different `name` or rename it.
 
 Existing queues remain caller-owned: configure their visibility, encryption,
 redrive policy and any cross-account queue policy outside this module. Existing
@@ -98,7 +119,6 @@ For a managed FIFO queue, configure the input as follows:
 
 ```hcl
 orders = {
-  managed                     = true
   fifo_queue                  = true
   content_based_deduplication = true # Optional; defaults to false.
   max_receive_count           = 5
@@ -193,14 +213,24 @@ output "orders_queue_url" {
 # Alarm queue dimension = module.api.sqs.Worker.orders.queue_name
 ```
 
-Run `./scripts/test-floci.sh sqs`
-for independent AWS CLI queue/DLQ/mapping/IAM checks using the public outputs,
-including FIFO and deduplication attributes, delivery from managed standard/FIFO
-and caller-owned queues to the Lambda log, a no-drift plan, and teardown. This
-does not establish real-AWS FIFO ordering/deduplication semantics, partial
-failure retries, DLQ redrive, KMS or cross-account behavior.
-The fixture verifies the event-source mapping ARN, UUID and queue binding against the deployed Lambda configuration.
-The fixture requires host Python 3 for JSON assertions.
+### Test SQS locally
+
+- `./scripts/test-floci.sh sqs` deploys a worker that also handles HTTP. It
+  inspects queues, mappings and permissions with the AWS CLI. It pauses two
+  mappings, checks the backlog and FIFO deduplication, resumes delivery and
+  checks order within one group. It then detaches an existing queue, checks
+  that it still accepts messages and verifies that the worker lost access.
+  HTTP remains available throughout.
+- `./scripts/test-floci.sh sqs-failures` verifies a two-record batch in the
+  Lambda logs. An exception retries both records. A partial response retries
+  only the failed record, which must reach the DLQ with its original ID and
+  body. Run `python3 tests/integration/floci/sqs_failures/test_batches.py`
+  to check the log assertions without Docker.
+- `./scripts/test-floci.sh dotnet-sqs` runs the .NET worker through SQS and
+  an EventBridge timer. See [all seven languages](#verify-a-lambda-handler).
+
+These scenarios use Floci. They do not establish production timing, exactly-once
+processing, KMS access or cross-account permissions.
 
 ## What works today
 
@@ -852,7 +882,7 @@ Selecting V1 replaces the V2 API rather than upgrading it in place; review the p
 ### Requirements
 
 - GNU Make.
-- Python 3 for the SQS integration fixture.
+- Python 3 for the shared `sqs` and `sqs-failures` scenarios.
 - Docker or Podman with a running container engine.
 
 Terraform, Floci, the AWS CLI and Bruno run in pinned upstream container images; provider versions are recorded in the dependency lock files. No host Terraform, AWS CLI, Bruno or Lambda language SDKs are needed. The compiled-language scenarios build local images from pinned toolchains. Allow network access for images and build dependencies. On ARM, Docker must be able to execute Linux x86-64 binaries for the Rust and Go Lambdas.
@@ -877,29 +907,45 @@ make test-all
 
 ### Verify a Lambda handler
 
-Run one scenario with `./scripts/test-floci.sh <scenario>`. For example, this command builds and deploys the C# project, invokes it, changes a second C# source file and verifies the new responses. It works without a local .NET installation.
+Choose one scenario with `./scripts/test-floci.sh <scenario>`. For example,
+both commands build and deploy a C# project, exercise the deployed function,
+change a helper and verify the updated code. The SDK runs in Docker.
 
 ```shell
 ./scripts/test-floci.sh dotnet-http-api
+./scripts/test-floci.sh dotnet-sqs
 ```
 
-| Scenario | Root Lambda | Build environment |
+| HTTP | SQS and schedule | Runtime and build environment |
 | --- | --- | --- |
-| `http-api` | Node.js 22, TypeScript named export | Built-in esbuild |
-| `rust-http-api` | Rust Cargo binary | Rust with the Linux musl target |
-| `go-http-api` | Go main package | Go with locked modules |
-| `python-http-api` | Python 3.13 with an included module | Stock Terraform image |
-| `ruby-http-api` | Ruby 3.4 with an included helper | Stock Terraform image |
-| `java-http-api` | Java 21 named method | Maven and JDK 21 |
-| `dotnet-http-api` | .NET 10 named method | .NET 10 SDK |
+| `http-api` | `node-sqs` | Node.js 22 for HTTP, Node.js 24 for the worker, built-in esbuild |
+| `rust-http-api` | `rust-sqs` | Rust with the Linux musl target |
+| `go-http-api` | `go-sqs` | Go with locked modules |
+| `python-http-api` | `python-sqs` | Python 3.13 with an included module, stock Terraform image |
+| `ruby-http-api` | `ruby-sqs` | Ruby 3.4 with an included helper, stock Terraform image |
+| `java-http-api` | `java-sqs` | Java 21 with Maven |
+| `dotnet-http-api` | `dotnet-sqs` | .NET 10 SDK |
 
-Each scenario deploys a V2 API with the selected handler alongside Node routes. The AWS CLI checks the live runtime, handler, retention, routes and permissions. The same Bruno collection checks GET, POST and PUT, including JSON, empty and Unicode bodies, before and after a helper changes. A final plan checks for drift before destroy. Find JUnit reports and phase timings in `.terrable/test-results/floci/<scenario>/`.
+Each HTTP scenario deploys a V2 API with the selected handler alongside Node routes.
+The AWS CLI checks retention, routes and permissions. Bruno checks GET, POST and
+PUT, including JSON, empty and Unicode bodies.
 
-Other scenarios are `rest-api-regional`, `rest-api-edge`, `rest-api-cors`, `rest-api-paths`, `handler-timeouts`, `schedules`, `sqs`, `iam-policies`, `authorizers-v1` and `authorizers-v2`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+Each worker scenario uses the same language toolchain and project dependencies
+with a handler for SQS batches and scheduled events. The AWS CLI verifies the
+deployed mapping, runtime and handler. The test sends a Unicode JSON message
+with a trace attribute, matches the SQS-assigned ID and payload in Lambda logs,
+then checks for zero visible and in-flight messages. A real one-minute EventBridge
+rule must deliver its configured payload too.
+
+Both sets repeat the invocations after a helper changes, require a clean plan
+and destroy the deployment. Phase timings and any HTTP reports are under
+`.terrable/test-results/floci/<scenario>/`.
+
+Other scenarios are `rest-api-regional`, `rest-api-edge`, `rest-api-cors`, `rest-api-paths`, `handler-timeouts`, `schedules`, `sqs`, `sqs-failures`, `iam-policies`, `authorizers-v1` and `authorizers-v2`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
 
 ### Continuous integration
 
-The `Test` workflow runs Terraform tests, verifies provider locks and runs 17 independent deployments using [Floci 2.7.0](https://github.com/floci-io/floci/releases/tag/2.7.0). Seven scenarios exercise language packaging. The other ten cover REST APIs, routing, CORS, timeouts, schedules, queues, IAM and authorization. Each job retains HTTP reports even if a later step fails.
+The `Test` workflow runs Terraform tests, verifies provider locks and runs 25 independent deployments using [Floci 2.7.0](https://github.com/floci-io/floci/releases/tag/2.7.0). Fourteen scenarios exercise HTTP and background workers across seven languages. The other eleven cover REST APIs, routing, CORS, timeouts, schedules, queues, IAM and authorization. Each job retains HTTP reports even if a later step fails.
 
 `make test-floci` runs all scenarios sequentially locally. Provider caching is optional:
 

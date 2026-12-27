@@ -235,13 +235,16 @@ for (const [failure, settings, status] of [
 }
 
 for (const language of ['rust', 'go', 'dotnet', 'java']) {
-  test(`${language} builder failure stops before starting Floci`, () => {
-    imageScenario({ MOCK_PRIMARY_CACHED: '1' }, ({ result, calls, diagnostic }) => {
-      assert.equal(result.status, 58, diagnostic);
-      assert.ok(calls.some(call => call.startsWith('build ') && call.endsWith('/' + language)), diagnostic);
-      assert.ok(!calls.some(call => call.startsWith('network create ') || call.includes(' apply ')), diagnostic);
-    }, `${language}-http-api`);
-  });
+  for (const trigger of ['http-api', 'sqs']) {
+    const scenario = `${language}-${trigger}`;
+    test(`${scenario} builder failure stops before starting Floci`, () => {
+      imageScenario({ MOCK_PRIMARY_CACHED: '1' }, ({ result, calls, diagnostic }) => {
+        assert.equal(result.status, 58, diagnostic);
+        assert.ok(calls.some(call => call.startsWith('build ') && call.endsWith('/' + language)), diagnostic);
+        assert.ok(!calls.some(call => call.startsWith('network create ') || call.includes(' apply ')), diagnostic);
+      }, scenario);
+    });
+  }
 }
 
 test('failed source staging removes the partial project before any deployment', () => {

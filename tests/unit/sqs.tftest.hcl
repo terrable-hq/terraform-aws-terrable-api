@@ -28,6 +28,7 @@ run "managed_and_existing_queues" {
         sqs = {
           Jobs = { managed = true }
           External = {
+            managed                            = false
             queue_arn                          = "arn:aws:sqs:us-east-1:123456789012:external"
             batch_size                         = 25
             maximum_batching_window_in_seconds = 2
@@ -67,10 +68,34 @@ run "managed_and_existing_queues" {
   }
 }
 
-run "rejects_missing_queue" {
+run "a_named_empty_input_creates_a_queue" {
   command = plan
   variables {
     handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = {} } } }
+  }
+  assert {
+    condition = (
+      output.sqs.Worker.Jobs.managed &&
+      output.sqs.Worker.Jobs.queue_name == "sqs-test-Worker-Jobs" &&
+      length(aws_lambda_event_source_mapping.sqs) == 1 &&
+      length(aws_sqs_queue.dead_letters) == 0
+    )
+    error_message = "An empty named SQS input must create a standard queue and connect it to the handler."
+  }
+}
+
+run "rejects_implicit_existing_queue" {
+  command = plan
+  variables {
+    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs" } } } }
+  }
+  expect_failures = [var.handlers]
+}
+
+run "rejects_unmanaged_without_arn" {
+  command = plan
+  variables {
+    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { managed = false } } } }
   }
   expect_failures = [var.handlers]
 }
@@ -118,7 +143,7 @@ run "rejects_invalid_concurrency" {
 run "rejects_invalid_arn" {
   command = plan
   variables {
-    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { queue_arn = "*" } } } }
+    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { managed = false, queue_arn = "*" } } } }
   }
   expect_failures = [var.handlers]
 }
@@ -126,7 +151,7 @@ run "rejects_invalid_arn" {
 run "rejects_fifo_batch" {
   command = plan
   variables {
-    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs.fifo", batch_size = 11, maximum_batching_window_in_seconds = 1 } } } }
+    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { managed = false, queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs.fifo", batch_size = 11, maximum_batching_window_in_seconds = 1 } } } }
   }
   expect_failures = [var.handlers]
 }
@@ -208,7 +233,7 @@ run "no_triggers_create_no_sqs_resources" {
 run "accepts_existing_fifo_defaults" {
   command = plan
   variables {
-    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs.fifo" } } } }
+    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { managed = false, queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs.fifo" } } } }
   }
   assert {
     condition     = length(aws_sqs_queue.triggers) == 0 && aws_lambda_event_source_mapping.sqs[jsonencode(["Worker", "Jobs"])].batch_size == 10
@@ -222,15 +247,15 @@ run "reserves_handler_sqs_policy_name" {
   }
   expect_failures = [var.handlers]
 }
-run "defaults_to_existing_and_exposes_both_queue_modes" {
+run "defaults_to_managed_and_exposes_both_queue_modes" {
   command = apply
   variables {
     handlers = {
       Worker = {
         source = "./worker.ts"
         sqs = {
-          orders  = { managed = true, max_receive_count = 5 }
-          refunds = { queue_arn = "arn:aws:sqs:us-east-1:123456789012:refunds" }
+          orders  = { max_receive_count = 5 }
+          refunds = { managed = false, queue_arn = "arn:aws:sqs:us-east-1:123456789012:refunds" }
         }
       }
     }
@@ -243,7 +268,7 @@ run "defaults_to_existing_and_exposes_both_queue_modes" {
       output.sqs.Worker.refunds.queue_url == null &&
       output.sqs.Worker.refunds.queue_name == "refunds"
     )
-    error_message = "Imported inputs must default to unmanaged and expose the caller ARN without creating or looking up a queue."
+    error_message = "Unmanaged inputs must expose the caller ARN without creating or looking up a queue."
   }
   assert {
     condition = (
@@ -275,7 +300,7 @@ run "same_input_name_in_different_handlers_is_independent" {
 run "rejects_existing_retry_tuning" {
   command = plan
   variables {
-    handlers = { Worker = { source = "./worker.ts", sqs = { orders = { queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs", max_receive_count = 5 } } } }
+    handlers = { Worker = { source = "./worker.ts", sqs = { orders = { managed = false, queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs", max_receive_count = 5 } } } }
   }
   expect_failures = [var.handlers]
 }
@@ -283,7 +308,7 @@ run "rejects_existing_retry_tuning" {
 run "rejects_existing_visibility_tuning" {
   command = plan
   variables {
-    handlers = { Worker = { source = "./worker.ts", sqs = { orders = { queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs", visibility_timeout_seconds = 30 } } } }
+    handlers = { Worker = { source = "./worker.ts", sqs = { orders = { managed = false, queue_arn = "arn:aws:sqs:us-east-1:123456789012:jobs", visibility_timeout_seconds = 30 } } } }
   }
   expect_failures = [var.handlers]
 }
@@ -334,6 +359,43 @@ run "rejects_null_receive_limit" {
   command = plan
   variables {
     handlers = { Worker = { source = "./worker.ts", sqs = { orders = { managed = true, max_receive_count = null } } } }
+  }
+  expect_failures = [var.handlers]
+}
+
+run "rejects_an_input_named_like_an_automatic_dlq" {
+  command = plan
+  variables {
+    handlers = {
+      Worker = {
+        source = "./worker.ts"
+        sqs = {
+          orders      = { max_receive_count = 3 }
+          orders-dlq  = {}
+          independent = {}
+        }
+      }
+    }
+  }
+  # Only the input using a reserved DLQ name should be flagged.
+  expect_failures = [aws_sqs_queue.triggers["[\"Worker\",\"orders-dlq\"]"]]
+}
+
+run "rejects_duplicate_managed_names_across_handlers" {
+  command = plan
+  variables {
+    handlers = {
+      First  = { source = "./first.ts", sqs = { jobs = { managed = true, name = "shared" } } }
+      Second = { source = "./second.ts", sqs = { jobs = { managed = true, name = "shared" } } }
+    }
+  }
+  expect_failures = [aws_sqs_queue.triggers]
+}
+
+run "rejects_implicit_ownership_with_a_null_arn" {
+  command = plan
+  variables {
+    handlers = { Worker = { source = "./worker.ts", sqs = { Jobs = { queue_arn = null } } } }
   }
   expect_failures = [var.handlers]
 }

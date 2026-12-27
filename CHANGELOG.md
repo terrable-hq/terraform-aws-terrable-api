@@ -1,5 +1,13 @@
 # Changelog
 
+## 16/12/2026
+
+- Create SQS queues by default with `orders = {}`. Connect an existing queue with `managed = false` and `queue_arn`.
+- Reject duplicate managed SQS queue names during planning, including collisions with automatic standard and FIFO dead-letter queues.
+- Exercise SQS messages and scheduled invocations before and after a source change in Node.js, Rust, Go, Python, Ruby, Java and .NET using the same containerised toolchains as the HTTP tests.
+- Verify queue acknowledgement, FIFO order and deduplication, paused backlogs and caller-owned queue detachment while a shared HTTP endpoint stays available.
+- Check whole-batch retries, partial failures and delivery of the original failed message to its dead-letter queue.
+
 ## 15/12/2026
 
 - Update the local and CI emulator to Floci 2.7.0. Verify HTTP method precedence, REST parameter renames, greedy paths and preflight headers, and destroy CORS and authorizer resources directly through Terraform.
