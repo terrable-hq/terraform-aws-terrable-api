@@ -37,7 +37,7 @@ test_timeouts() {
 
   # The timeout collection proves both slow handlers fail at the HTTP boundary.
   run_bruno "Handler Timeouts" "" timeout
-  # Floci 2.7 reports HTTP 500 for a function timeout. Distinguish a timeout
+  # Floci reports HTTP 500 for a function timeout. Distinguish a timeout
   # from other invocation errors using this deployment's own emulator logs.
   logs="$("$terrable_engine" logs "$terrable_floci_container" 2>&1)"
   if [[ "$logs" != *"Function $override timed out after 2s"* ||

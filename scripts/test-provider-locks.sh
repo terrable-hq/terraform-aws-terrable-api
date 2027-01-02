@@ -28,6 +28,7 @@ terrable_fixture_locks=(
   "tests/integration/floci/api_gateway/.terraform.lock.hcl"
   "tests/integration/floci/handler_timeouts/.terraform.lock.hcl"
   "tests/integration/floci/http_api/.terraform.lock.hcl"
+  "tests/integration/floci/resource_groups/.terraform.lock.hcl"
   "tests/integration/floci/rest_paths/.terraform.lock.hcl"
   "tests/integration/floci/schedules/.terraform.lock.hcl"
   "tests/integration/floci/iam_policies/.terraform.lock.hcl"

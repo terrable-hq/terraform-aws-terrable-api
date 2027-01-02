@@ -267,7 +267,7 @@ test('the default Floci release cleans only its own Lambda containers and code v
     assert.equal(result.status, 0, diagnostic);
     const network = calls.find(call => call.startsWith('network create ')).split(' ')[2];
     const start = calls.find(call => call.startsWith('run --detach '));
-    assert.match(start, /floci\/floci:2\.7\.0@sha256:[0-9a-f]{64}/);
+    assert.match(start, /floci\/floci:2\.8\.0@sha256:[0-9a-f]{64}/);
     assert.ok(start.includes('FLOCI_DOCKER_HOST_OVERRIDE=floci'), start);
     for (const command of ['ps ', 'volume ls ']) {
       const list = calls.find(call => call.startsWith(command));

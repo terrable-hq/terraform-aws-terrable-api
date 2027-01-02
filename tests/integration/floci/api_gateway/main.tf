@@ -59,7 +59,7 @@ module "subject_v1" {
   } : null
   build_directory = "/state/build"
 
-  # Floci does not implement Resource Groups or persist all service tags.
+  # The resource-groups scenario exercises deployment grouping separately.
   deployment_grouping_enabled = false
 
   handlers = {

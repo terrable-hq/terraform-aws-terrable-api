@@ -1,5 +1,9 @@
 # Changelog
 
+## 02/01/2027
+
+- Upgrade local and CI tests to Floci 2.8.0. Run `./scripts/test-floci.sh resource-groups` to verify deployment tags, the saved Resource Group query and membership before and after Terraform repairs a changed Lambda tag.
+
 ## 16/12/2026
 
 - Create SQS queues by default with `orders = {}`. Connect an existing queue with `managed = false` and `queue_arn`.
