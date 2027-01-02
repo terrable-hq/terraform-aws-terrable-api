@@ -54,6 +54,7 @@ jobs:
           - ruby-sqs
           - java-sqs
           - dotnet-sqs
+          - resource-groups
           - iam-policies
           - authorizers-v1
           - authorizers-v2

@@ -804,7 +804,9 @@ The group is named `terrable-<normalised-api-name>`: the API name is lowercased,
 
 [AWS Resource Group membership support](https://docs.aws.amazon.com/ARG/latest/userguide/supported-resources.html) is narrower than AWS tagging support. API Gateway V1/V2 APIs, V1 stages, Lambda functions, and CloudWatch log groups currently appear as tag-query members. IAM roles and API Gateway V2 stages receive the shared tags but are not currently supported as members. API Gateway methods, routes, integrations and deployments, Lambda permissions, and inline IAM role policies cannot be tagged through the AWS provider, so remain associated through their tagged parent and Terraform state. The Resource Group is a discovery and operations view; Terraform state remains the lifecycle authority for every resource.
 
-Set `deployment_grouping_enabled = false` only for AWS-compatible environments that cannot implement Resource Groups or persist Terrable's required tag, such as the pinned Floci test emulator. Terrable then omits `terrable:deployment` and the Resource Group, while ordinary caller `tags` remain active; `resource_group_name` and `resource_group_arn` are `null`.
+Set `deployment_grouping_enabled = false` only for AWS-compatible environments that cannot implement Resource Groups or persist Terrable's required tag. Terrable then omits `terrable:deployment` and the Resource Group, keeps ordinary caller `tags` and returns `null` for `resource_group_name` and `resource_group_arn`.
+
+Floci 2.8.0 supports Terrable's saved tag query. To use grouping locally, point the AWS provider's `resourcegroups` endpoint at Floci alongside the other service endpoints. Run `./scripts/test-floci.sh resource-groups` to verify the default behaviour in an isolated deployment.
 
 Inputs:
 
@@ -882,7 +884,7 @@ Selecting V1 replaces the V2 API rather than upgrading it in place; review the p
 ### Requirements
 
 - GNU Make.
-- Python 3 for the shared `sqs` and `sqs-failures` scenarios.
+- Python 3 for the `resource-groups`, `sqs` and `sqs-failures` scenarios.
 - Docker or Podman with a running container engine.
 
 Terraform, Floci, the AWS CLI and Bruno run in pinned upstream container images; provider versions are recorded in the dependency lock files. No host Terraform, AWS CLI, Bruno or Lambda language SDKs are needed. The compiled-language scenarios build local images from pinned toolchains. Allow network access for images and build dependencies. On ARM, Docker must be able to execute Linux x86-64 binaries for the Rust and Go Lambdas.
@@ -941,11 +943,11 @@ Both sets repeat the invocations after a helper changes, require a clean plan
 and destroy the deployment. Phase timings and any HTTP reports are under
 `.terrable/test-results/floci/<scenario>/`.
 
-Other scenarios are `rest-api-regional`, `rest-api-edge`, `rest-api-cors`, `rest-api-paths`, `handler-timeouts`, `schedules`, `sqs`, `sqs-failures`, `iam-policies`, `authorizers-v1` and `authorizers-v2`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
+Other scenarios are `rest-api-regional`, `rest-api-edge`, `rest-api-cors`, `rest-api-paths`, `handler-timeouts`, `schedules`, `sqs`, `sqs-failures`, `resource-groups`, `iam-policies`, `authorizers-v1` and `authorizers-v2`. Set `TERRABLE_CONTAINER_ENGINE=docker` or `podman` when both are installed.
 
 ### Continuous integration
 
-The `Test` workflow runs Terraform tests, verifies provider locks and runs 25 independent deployments using [Floci 2.7.0](https://github.com/floci-io/floci/releases/tag/2.7.0). Fourteen scenarios exercise HTTP and background workers across seven languages. The other eleven cover REST APIs, routing, CORS, timeouts, schedules, queues, IAM and authorization. Each job retains HTTP reports even if a later step fails.
+The `Test` workflow runs Terraform tests, verifies provider locks and runs 26 independent deployments using [Floci 2.8.0](https://github.com/floci-io/floci/releases/tag/2.8.0). Fourteen scenarios exercise HTTP and background workers across seven languages. The other twelve cover REST APIs, routing, CORS, timeouts, schedules, queues, Resource Groups, IAM and authorization. Each job retains HTTP reports even if a later step fails.
 
 `make test-floci` runs all scenarios sequentially locally. Provider caching is optional:
 
@@ -1012,7 +1014,16 @@ and the Lambda resource policy independently. The test waits for the real timer
 to deliver the payload into Lambda logs, requires a no-drift plan, removes the
 schedules while checking the function survives, then destroys the deployment.
 
-The handler-timeouts scenario deploys two V2 handlers that each wait five seconds: one uses Node.js 22 and a 2-second override, while the other inherits Node.js 24 and the module-wide 3-second timeout. An independent AWS CLI container first requires those exact deployed Lambda settings. Bruno first calls each handler with `?fast=true` (a 100ms wait) and requires `200` with the exact completion body, then calls it without the flag and requires the HTTP `500` returned by Floci 2.7.0. The runner checks the emulator log for the exact function name and timeout duration of each failed call. A handler that cannot start or return a valid proxy response therefore fails the healthy check instead of passing as a timeout.
+The `resource-groups` scenario uses the AWS CLI to compare the saved group's name
+and ARN with the module outputs, read its tag query and verify that only caller
+tags appear on the group itself. Floci 2.8.0 lists the Lambda function and its
+CloudWatch log group as members. The test checks the tags on the V2 API, stage
+and IAM role directly because Floci omits them from this membership list.
+Changing only the function's `terrable:deployment` tag must remove it while the
+log group stays in the group. Terraform then restores the tag, the test checks
+that the function rejoins, and a refreshed plan must show no changes.
+
+The handler-timeouts scenario deploys two V2 handlers that each wait five seconds: one uses Node.js 22 and a 2-second override, while the other inherits Node.js 24 and the module-wide 3-second timeout. An independent AWS CLI container first requires those exact deployed Lambda settings. Bruno first calls each handler with `?fast=true` (a 100ms wait) and requires `200` with the exact completion body, then calls it without the flag and requires the HTTP `500` returned by Floci. The runner checks the emulator log for the exact function name and timeout duration of each failed call. A handler that cannot start or return a valid proxy response therefore fails the healthy check instead of passing as a timeout.
 
 The HTTP V2 fixture also independently inspects every route's integration target
 and each Lambda invoke policy, then uses the full `HTTP Routing` collection in Bruno to exercise

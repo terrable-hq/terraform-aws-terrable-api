@@ -5,7 +5,7 @@ set -euo pipefail
 terrable_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ $# -gt 1 ]]; then
-  echo "Usage: $0 [all|http-api|rust-http-api|go-http-api|python-http-api|ruby-http-api|java-http-api|dotnet-http-api|rest-api-regional|rest-api-edge|rest-api-cors|rest-api-paths|handler-timeouts|schedules|sqs|sqs-failures|{node,rust,go,python,ruby,java,dotnet}-sqs|iam-policies|authorizers-v1|authorizers-v2]" >&2
+  echo "Usage: $0 [all|http-api|rust-http-api|go-http-api|python-http-api|ruby-http-api|java-http-api|dotnet-http-api|rest-api-regional|rest-api-edge|rest-api-cors|rest-api-paths|handler-timeouts|schedules|sqs|sqs-failures|{node,rust,go,python,ruby,java,dotnet}-sqs|resource-groups|iam-policies|authorizers-v1|authorizers-v2]" >&2
   exit 2
 fi
 terrable_scenario="${1:-all}"
@@ -28,6 +28,7 @@ case "$terrable_scenario" in
     done
     bash "$0" handler-timeouts
     bash "$0" schedules
+    bash "$0" resource-groups
     bash "$0" iam-policies
     bash "$0" authorizers-v1
     exec bash "$0" authorizers-v2
@@ -49,6 +50,7 @@ case "$terrable_scenario" in
   sqs) terrable_fixture=sqs; terrable_configure=configure_sqs ;;
   handler-timeouts) terrable_fixture=handler_timeouts; terrable_configure=configure_timeouts ;;
   schedules) terrable_fixture=schedules; terrable_configure=configure_schedules ;;
+  resource-groups) terrable_fixture=resource_groups; terrable_configure=configure_resource_groups ;;
   iam-policies) terrable_fixture=iam_policies; terrable_configure=configure_iam ;;
   authorizers-v1) terrable_fixture=authorizers; terrable_configure=configure_rest_authorizers ;;
   authorizers-v2) terrable_fixture=authorizers; terrable_configure=configure_http_authorizers ;;
@@ -70,7 +72,7 @@ fi
 terrable_engine_name="$(basename "$terrable_engine")"
 terrable_terraform_version="$(tr -d '[:space:]' < "$terrable_root/.terraform-version")"
 terrable_terraform_image="docker.io/hashicorp/terraform:${terrable_terraform_version}"
-terrable_floci_image="${TERRABLE_FLOCI_IMAGE:-docker.io/floci/floci:2.7.0@sha256:a1e100040c3930a17ac3cf475a26688bd9c11b87ddfed37a3064259312338687}"
+terrable_floci_image="${TERRABLE_FLOCI_IMAGE:-docker.io/floci/floci:2.8.0@sha256:092a38326ddcdee9f9c07bb1d192835951337ae7233e3c47c4e3939790a0bfea}"
 terrable_aws_cli_image="public.ecr.aws/aws-cli/aws-cli:2.36.14@sha256:72180b996fad939e764434d9a69a9512ed699a061cd5db198feeb2e9533fd750"
 
 # Acquire the inspection tool before creating infrastructure. Public ECR can
